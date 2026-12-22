@@ -77,25 +77,143 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// Available reports whether the sidecar and an account store both exist.
+// Available reports whether the sidecar, an account store and a supported
+// visible account all exist.
 func (s *Searcher) Available() bool {
+	return s.UnavailableReason() == ""
+}
+
+// UnavailableReason explains why the sidecar cannot search, or returns "".
+func (s *Searcher) UnavailableReason() string {
 	if s == nil || s.Exe == "" || !fileExists(s.Exe) {
-		return false
+		return "微信搜索不可用：本机未安装 wx-search.exe，该来源不存在"
 	}
 	if s.Store == "" {
-		return false
+		return "微信搜索不可用：账号目录里没有 account.json，请先使用电脑管家扫码登录"
 	}
-	_, err := os.Stat(filepath.Join(s.Store, "account.json"))
-	return err == nil
+	provider, err := storeAccountProvider(filepath.Join(s.Store, "account.json"))
+	if err != nil {
+		return "微信搜索不可用：账号目录里没有可用的 account.json，请先使用电脑管家扫码登录"
+	}
+	switch provider {
+	case "gameassist", "game_assist", "qqbrowser", "qq":
+		return "微信搜索不可用：当前保存的是已隐藏渠道账号，请先使用电脑管家扫码登录"
+	}
+	return ""
+}
+
+// storeAccountProvider reads the channel of the active account.json.
+func storeAccountProvider(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return "", err
+	}
+	acc, _ := root["account"].(map[string]any)
+	if acc == nil {
+		acc = root
+	}
+	provider := strings.ToLower(strings.TrimSpace(asString(acc["provider"])))
+	sess, _ := acc["session"].(map[string]any)
+	if provider == "" && sess != nil {
+		if creds, ok := sess["credentials"].(map[string]any); ok {
+			provider = strings.ToLower(strings.TrimSpace(asString(creds["provider"])))
+		}
+		if provider == "" {
+			provider = strings.ToLower(strings.TrimSpace(asString(sess["provider"])))
+		}
+	}
+	return provider, nil
+}
+
+func asString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// ensurePCMgrSessionRouting upgrades legacy PC Manager account.json records
+// with the session routing fields wx-search reads; the Rust sidecar defaults
+// to App Store when session.provider is missing.
+func ensurePCMgrSessionRouting(store string) {
+	path := filepath.Join(store, "account.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return
+	}
+	acc, _ := root["account"].(map[string]any)
+	if acc == nil {
+		acc = root
+	}
+	provider := strings.ToLower(strings.TrimSpace(asString(acc["provider"])))
+	sess, _ := acc["session"].(map[string]any)
+	if sess == nil {
+		return
+	}
+	if provider == "" {
+		if creds, ok := sess["credentials"].(map[string]any); ok {
+			provider = strings.ToLower(strings.TrimSpace(asString(creds["provider"])))
+		}
+		if provider == "" {
+			provider = strings.ToLower(strings.TrimSpace(asString(sess["provider"])))
+		}
+	}
+	if provider != "pcmgr" {
+		return
+	}
+	changed := false
+	set := func(key string, value any) {
+		if existing, ok := sess[key]; ok && existing != nil && existing != "" {
+			return
+		}
+		sess[key] = value
+		changed = true
+	}
+	set("provider", "pcmgr")
+	set("ilink_app_id", "ilinkapp_060000b7b93f6c")
+	set("host", "shortcloud.weixin.com")
+	set("client_ver", float64(671092786))
+	if !changed {
+		return
+	}
+	encoded, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return
+	}
+	encoded = append(encoded, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".account-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	_ = tmp.Chmod(0o600)
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	_ = os.Rename(tmpName, path)
 }
 
 // Search runs the sidecar and returns its normalised JSON payload. appid is the
 // host appid used by the transfer envelope; pass the caller's active mini
 // program so a machine that never installed the built-in default still works.
 func (s *Searcher) Search(ctx context.Context, keyword string, limit int, appid string) (map[string]any, error) {
-	if !s.Available() {
-		return nil, errors.New("微信搜索不可用：缺少 wx-search.exe 或账号数据")
+	if reason := s.UnavailableReason(); reason != "" {
+		return nil, errors.New(reason)
 	}
+	ensurePCMgrSessionRouting(s.Store)
 	keyword = strings.TrimSpace(keyword)
 	if keyword == "" {
 		return nil, errors.New("关键词不能为空")

@@ -138,18 +138,43 @@ func TestLoginStatusReportsServiceState(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := out.(map[string]any)
-	service, ok := result["login_service"].(loginsvc.Status)
+	service, ok := result["login_service"].(map[string]any)
 	if !ok {
 		t.Fatal("missing login service state", result)
 	}
-	if service.Running || service.URL != "http://127.0.0.1:1" {
+	if service["running"] != false || service["url"] != "http://127.0.0.1:1" {
 		t.Fatal("unexpected service state", service)
+	}
+	if service["binary"] != nil || service["workspace"] != nil {
+		t.Fatal("login service exposed a work path", service)
 	}
 	if result["error"] == nil {
 		t.Fatal("missing service must be reported", result)
 	}
 	if strings.Contains(fmt.Sprint(result), "fixture") {
 		t.Fatal("token must not be exposed", result)
+	}
+}
+
+func TestSearchCacheKeyFollowsActiveAccount(t *testing.T) {
+	dir := t.TempDir()
+	s := &Service{RemoteHome: dir}
+	write := func(provider, identity, openid string) {
+		t.Helper()
+		raw := fmt.Sprintf(`{"schema":2,"account":{"provider":%q,"identity":%q,"openid":%q}}`, provider, identity, openid)
+		if err := os.WriteFile(filepath.Join(dir, "account.json"), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pcmgr", "pcmgr:1", "open-a")
+	first := s.searchCacheKey("wechat", "记账")
+	write("pcmgr", "pcmgr:2", "open-b")
+	second := s.searchCacheKey("wechat", "记账")
+	if first == second || !strings.Contains(first, "pcmgr:pcmgr:1") || !strings.Contains(second, "pcmgr:pcmgr:2") {
+		t.Fatalf("cache keys did not follow account switch: %q / %q", first, second)
+	}
+	if !strings.HasSuffix(first, "|wechat|记账") {
+		t.Fatalf("cache key lost source/keyword: %q", first)
 	}
 }
 

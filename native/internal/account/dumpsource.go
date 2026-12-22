@@ -318,8 +318,11 @@ func canonicalProvider(raw string) string {
 }
 
 func dumpMode(cfg *config.Store) bool {
+	if cfg == nil {
+		return false
+	}
 	v, err := cfg.Read()
-	return err == nil && config.String(v, "login_mode") == "dump"
+	return err == nil && config.LoginMode(v) == config.LoginModeDump
 }
 
 // ProfileScope returns a stable runtime-profile suffix for the selected dump

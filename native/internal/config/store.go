@@ -11,12 +11,35 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 type Values map[string]any
 type Store struct{ Path string }
 
 func New(path string) *Store { return &Store{Path: path} }
+
+const (
+	LoginModeDump   = "dump"
+	LoginModeLegacy = "legacy"
+)
+
+// LoginMode resolves the configured login backend. Empty, unknown or legacy
+// misspellings fall back to the default dump mode so every consumer agrees.
+func LoginMode(values Values) string {
+	if strings.EqualFold(strings.TrimSpace(String(values, "login_mode")), LoginModeLegacy) {
+		return LoginModeLegacy
+	}
+	return LoginModeDump
+}
+
+func (s *Store) LoginMode() (string, error) {
+	values, err := s.Read()
+	if err != nil {
+		return "", err
+	}
+	return LoginMode(values), nil
+}
 
 func Defaults() Values {
 	return Values{

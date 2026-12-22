@@ -956,12 +956,15 @@ type Service struct {
 	// lastAccountCheck records when the user explicitly checked the account.
 	// The sidecar's lastRefreshAt only changes on token refresh, not on a
 	// manual check, so the GUI's "最近检查" column needs its own timestamp.
-	lastAccountCheck time.Time
-	connection       sync.Mutex
-	session          *cdp.Session
-	cdpPool          map[string]*cdp.Session
-	activeWS         string
-	clientSessions   map[string]string
+	lastAccountCheck    map[string]int64
+	lastAccountChecks   map[string]AccountCheckView
+	accountEvents       *AccountEventHub
+	lastAccountRevision int64
+	connection          sync.Mutex
+	session             *cdp.Session
+	cdpPool             map[string]*cdp.Session
+	activeWS            string
+	clientSessions      map[string]string
 	// cdpUA caches the user-agent reported by each bridge so a reused
 	// connection can answer cdp_connect without another round-trip.
 	cdpUA map[string]any
@@ -1234,6 +1237,23 @@ func (s *Service) activeSessionKey() string {
 // Falls back to the bridge address when no session row matches.
 func (s *Service) activeLaunch() (string, string) {
 	return s.launchForWS(s.activeSessionKey())
+}
+
+// ActiveSessionID reports the session id whose bridge is currently selected
+// for runtime tools, or "" when no live session matches the active bridge.
+func (s *Service) ActiveSessionID() string {
+	s.mu.Lock()
+	active := s.activeWS
+	s.mu.Unlock()
+	if active == "" {
+		return ""
+	}
+	id, _ := s.launchForWS(active)
+	if id == active {
+		// launchForWS falls back to the raw websocket when no row matches.
+		return ""
+	}
+	return id
 }
 
 // launchForWS returns the running session id and active appid for a specific
@@ -1538,6 +1558,46 @@ const netMaxRequests = 50000
 // matches what the service itself considers fresh.
 const searchCacheTTL = 10 * time.Minute
 
+// searchAccountKey identifies the active account so cached online search
+// results from one account are never served after switching to another.
+func (s *Service) searchAccountKey() string {
+	if s.RemoteHome != "" {
+		if raw, err := os.ReadFile(filepath.Join(s.RemoteHome, "account.json")); err == nil {
+			var doc struct {
+				Account struct {
+					Provider string `json:"provider"`
+					Identity string `json:"identity"`
+					OpenID   string `json:"openid"`
+				} `json:"account"`
+			}
+			if json.Unmarshal(raw, &doc) == nil {
+				provider := strings.ToLower(strings.TrimSpace(doc.Account.Provider))
+				if identity := strings.TrimSpace(doc.Account.Identity); identity != "" {
+					return provider + ":" + identity
+				}
+				if openID := strings.TrimSpace(doc.Account.OpenID); openID != "" {
+					return provider + ":" + openID
+				}
+			}
+		}
+	}
+	if s.Config != nil {
+		if cfg, err := s.Config.Read(); err == nil {
+			if ref := strings.TrimSpace(config.String(cfg, "selected_account")); ref != "" {
+				return ref
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) searchCacheKey(source, keyword string) string {
+	if accountKey := s.searchAccountKey(); accountKey != "" {
+		return accountKey + "|" + source + "|" + keyword
+	}
+	return source + "|" + keyword
+}
+
 // lookupSearchCache serves a keyword from the local cache when the cached
 // result has at least as many items as the caller asked for. Asking for more
 // than what is cached re-queries the service instead of returning a short list.
@@ -1546,7 +1606,7 @@ func (s *Service) lookupSearchCache(ctx context.Context, source, keyword string,
 	if store == nil {
 		return nil, false
 	}
-	entry, err := store.GetSearchCache(ctx, source+"|"+keyword, searchCacheTTL)
+	entry, err := store.GetSearchCache(ctx, s.searchCacheKey(source, keyword), searchCacheTTL)
 	if err != nil || entry == nil {
 		return nil, false
 	}
@@ -1598,7 +1658,7 @@ func (s *Service) saveSearchCache(ctx context.Context, source, keyword string, p
 		"cache_seconds": payload["cache_seconds"],
 	})
 	_ = store.PutSearchCache(ctx, netdb.SearchCacheEntry{
-		Key: source + "|" + keyword, Source: source, Keyword: keyword,
+		Key: s.searchCacheKey(source, keyword), Source: source, Keyword: keyword,
 		Items: raw, ItemCount: len(list), Extra: extra, CreatedMS: time.Now().UnixMilli(),
 	})
 }
@@ -1628,12 +1688,18 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 	}
 	switch source {
 	case "wechat":
+		reason := "微信搜索不可用：本机未安装 wx-search.exe，该来源不存在"
+		if s.Wechat != nil {
+			if r := s.Wechat.UnavailableReason(); r != "" {
+				reason = r
+			}
+		}
 		if s.Wechat == nil || !s.Wechat.Available() {
 			// The source does not exist without the sidecar; refuse rather than
 			// silently substituting another backend.
 			return map[string]any{"keyword": keyword, "source": "wechat",
 					"grade": "unavailable",
-					"error": "微信搜索不可用：本机未安装 wx-search.exe，该来源不存在"},
+					"error": reason},
 				nil
 		}
 		out, err := s.Wechat.Search(ctx, keyword, limit, s.activeAppID())
@@ -1710,6 +1776,20 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		if err != nil {
 			indexed = nil
 		}
+		appName := strings.TrimSpace(listing.AppName)
+		if appName == "" && indexed != nil && indexed.Name != nil {
+			appName = strings.TrimSpace(*indexed.Name)
+		}
+		if appName != "" && s.Local != nil {
+			if indexed == nil || indexed.Name == nil || *indexed.Name != appName {
+				_ = s.Local.RecordName(ctx, id, appName, "yyb_detail")
+				if indexed != nil {
+					value := appName
+					indexed.Name = &value
+					indexed.NameSource = "yyb_detail"
+				}
+			}
+		}
 		pk, err := app.ListPackages(ctx, s.Paths, id)
 		if err != nil {
 			return nil, err
@@ -1732,7 +1812,7 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		if len(pk) > 0 {
 			packageSource = pk[0].Source
 		}
-		return map[string]any{"appid": id, "display_appid": id, "listing_state": listing.State, "listing_reason": listing.Reason, "listed": listing.Listed, "launch_mode_hint": map[bool]string{true: "direct", false: "two_hop"}[listing.Listed], "package_source": packageSource, "indexed": indexed, "packages": pk, "package_bytes": total, "packages_all_encrypted": all, "plaintext_file_count": pt.PlaintextFiles, "base_library": libs, "source_readiness": s.sourceReadiness(ctx, args, id, pk)}, nil
+		return map[string]any{"appid": id, "app_name": appName, "display_appid": id, "listing_state": listing.State, "listing_reason": listing.Reason, "listed": listing.Listed, "launch_mode_hint": map[bool]string{true: "direct", false: "two_hop"}[listing.Listed], "package_source": packageSource, "indexed": indexed, "packages": pk, "package_bytes": total, "packages_all_encrypted": all, "plaintext_file_count": pt.PlaintextFiles, "base_library": libs, "source_readiness": s.sourceReadiness(ctx, args, id, pk)}, nil
 	case "extract_api_surface":
 		id := s.appIDForArgs(ctx, args)
 		listing, _ := s.listingState(ctx, id)
@@ -1816,27 +1896,7 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		}
 		return out, nil
 	case "login_status":
-		cfg, err := s.Config.Read()
-		if err != nil {
-			return nil, err
-		}
-		// New login backend: read the account from the local auth sidecar in
-		// the same response shape the GUI already understands.
-		if config.String(cfg, "login_mode") == "dump" {
-			return s.dumpAccountForStatus(ctx)
-		}
-		var service any
-		if s.LoginSvc != nil {
-			service = s.LoginSvc.Status(ctx)
-		}
-		// login_url blank on a fresh config falls back to the login port inside
-		// account.Client, so a service that is already up is reached instead of
-		// reporting "登录服务尚未启动".
-		accounts, err := s.Account.Request(ctx, "/accounts", "GET", nil)
-		if err != nil {
-			return map[string]any{"accounts": []any{}, "selected_account": "", "error": err.Error(), "login_service": service}, nil
-		}
-		return map[string]any{"accounts": accounts, "selected_account": config.String(cfg, "selected_account"), "login_service": service}, nil
+		return s.queryAccountStatus(ctx)
 	case "runtime_status":
 		out := map[string]any{"sessions": s.Sessions(), "runtime_available": s.Paths.Describe()["exe"]}
 		if boolean(args, "include_processes") {
@@ -1864,10 +1924,19 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 			return map[string]any{"ok": false, "grade": "blocked", "reason": "原生观测 worker 尚未接入，默认启动入口仍为已验收旧版"}, nil
 		}
 		if boolean(args, "reuse_if_running") {
+			currentAccount := ""
+			if s.Account != nil {
+				currentAccount = strings.TrimSpace(s.Account.AccountKey(ctx))
+			}
 			for _, row := range s.Sessions() {
 				state := str(row, "state")
 				if state == "closed" || state == "error" || state == "stopping" {
 					continue
+				}
+				if currentAccount != "" {
+					if rowAccount := str(row, "account_key"); rowAccount != "" && rowAccount != currentAccount {
+						continue
+					}
 				}
 				if str(row, "active_appid") == target || str(row, "appid") == target {
 					existingSID := str(row, "session_id")
@@ -1899,11 +1968,29 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 		if listing.State == "invalid" {
 			return map[string]any{"ok": false, "grade": "blocked", "reason": "应用宝详情校验失败", "listing_state": "invalid", "detail": listing.Reason}, nil
 		}
+		if s.Local != nil {
+			if name := strings.TrimSpace(listing.AppName); name != "" {
+				_ = s.Local.RecordName(ctx, target, name, "yyb_detail")
+			}
+			// A new session writes local files and launch metadata; refresh the
+			// local index on its next read.
+			defer s.Local.MarkStale()
+		}
 		launchAppID := target
 		hop := twoHopSession{RequestedAppID: target, LauncherAppID: target, ListingState: listing.State}
 		_ = fallbackReason
+		// A launch request may override the configured bridge appid. This is
+		// validated before any native work starts so a bad value never reaches
+		// the runtime.
+		bridgeAppID := s.BridgeAppID
+		if requested := strings.TrimSpace(str(args, "bridge_appid")); requested != "" {
+			if !app.AppID.MatchString(requested) {
+				return nil, errors.New("bridge_appid 格式应为 wx + 16 位十六进制")
+			}
+			bridgeAppID = requested
+		}
 		if twoHop {
-			if s.BridgeAppID == "" || !app.AppID.MatchString(s.BridgeAppID) {
+			if bridgeAppID == "" || !app.AppID.MatchString(bridgeAppID) {
 				return map[string]any{"ok": false, "grade": "blocked",
 					"reason": "未配置可用的跳板小程序（bridge_appid）；请在设置里填入本机已安装小程序的 appid"}, nil
 			}
@@ -1921,8 +2008,8 @@ func (s *Service) Call(ctx context.Context, name string, args map[string]any) (a
 			if err := armNativeJumpHook(target); err != nil {
 				return map[string]any{"ok": false, "grade": "blocked", "reason": "二跳 hook 准备失败", "error": err.Error()}, nil
 			}
-			launchAppID = s.BridgeAppID
-			hop.LauncherAppID = s.BridgeAppID
+			launchAppID = bridgeAppID
+			hop.LauncherAppID = bridgeAppID
 		}
 		userHide := false
 		if s.Config != nil {
@@ -2602,7 +2689,16 @@ func (s *Service) index(ctx context.Context, args map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"total": idx.AppCount, "offset": offset, "items": idx.Apps[min(offset, len(idx.Apps)):min(offset+limit, len(idx.Apps))]}, nil
+		if filter := strings.TrimSpace(str(args, "appid")); filter != "" {
+			matched := []catalog.IndexedApp{}
+			for _, a := range idx.Apps {
+				if a.AppID == filter {
+					matched = append(matched, a)
+				}
+			}
+			return map[string]any{"total": len(matched), "offset": 0, "items": matched}, nil
+		}
+		return map[string]any{"total": idx.AppCount, "offset": offset, "items": idx.Apps[min(offset, len(idx.Apps)):min(offset+limit, len(idx.Apps))], "generated_at": idx.GeneratedAt}, nil
 	case "packages":
 		idx, err := s.Local.Load(ctx)
 		if err != nil {

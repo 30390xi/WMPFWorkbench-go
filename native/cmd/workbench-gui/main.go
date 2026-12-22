@@ -103,6 +103,21 @@ func (b *Backend) Startup(ctx context.Context) {
 		}
 		b.logf("授权服务已自动启动（%s）", b.svc.Dump.BaseURL())
 	}()
+	// Keep the local mini program index fresh without user action. Load also
+	// rebuilds on demand when the snapshot is missing or stale.
+	go func() {
+		if b.svc.Local == nil {
+			return
+		}
+		indexCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		idx, err := b.svc.Local.Rebuild(indexCtx)
+		if err != nil {
+			b.logErr("本机索引自动更新", err, "")
+			return
+		}
+		b.logf("本机索引已自动更新：%d 个小程序", idx.AppCount)
+	}()
 }
 
 // MCPStatus reports whether something is listening on the configured MCP HTTP
@@ -417,39 +432,6 @@ func (b *Backend) ExportStatus(action, taskID string, limit int) (any, error) {
 	})
 }
 
-// hiddenGUIProviders are channels whose accounts are not shown in the desktop GUI.
-// QQ Browser has no launch-ticket chain; GameAssist applets are rejected by the
-// TranslateLink gateway, so both accounts stay hidden.
-var hiddenGUIProviders = map[string]bool{
-	"qqbrowser":   true,
-	"gameassist":  true,
-	"game_assist": true,
-}
-
-// hiddenGUILoginChannels are tokens removed from the scan-login channel picker.
-// QQ Browser and GameAssist stay hidden; App Store is exposed again now that
-// its login protocol matches the reference client.
-// Both channel IDs and display names are matched because the two are not
-// guaranteed to change together.
-var hiddenGUILoginChannels = map[string]bool{
-	"qqbrowser":   true,
-	"qq":          true,
-	"qq浏览器":       true,
-	"qq 浏览器":      true,
-	"gameassist":  true,
-	"game_assist": true,
-	"手游助手":        true,
-}
-
-func guiProviderHidden(provider string) bool {
-	return hiddenGUIProviders[strings.ToLower(strings.TrimSpace(provider))]
-}
-
-func guiLoginChannelHidden(channel, name string) bool {
-	return hiddenGUILoginChannels[strings.ToLower(strings.TrimSpace(channel))] ||
-		hiddenGUILoginChannels[strings.ToLower(strings.TrimSpace(name))]
-}
-
 // LoginStatus returns masked account information plus service state. Failures
 // are logged in full so "logged in but no accounts" is diagnosable from the GUI.
 func (b *Backend) LoginStatus() (any, error) {
@@ -468,19 +450,6 @@ func (b *Backend) LoginStatus() (any, error) {
 				accounts = append(accounts, item)
 			}
 		}
-		visible := make([]any, 0, len(accounts))
-		for _, item := range accounts {
-			if acc, ok := item.(map[string]any); ok {
-				if provider, _ := acc["provider"].(string); guiProviderHidden(provider) {
-					continue
-				}
-			}
-			visible = append(visible, item)
-		}
-		if _, ok := row["accounts"]; ok {
-			row["accounts"] = visible
-		}
-		accounts = visible
 		ids := make([]string, 0, len(accounts))
 		for _, item := range accounts {
 			if acc, ok := item.(map[string]any); ok {
@@ -578,27 +547,38 @@ func (b *Backend) RefreshAccount() (any, error) {
 	if st.Account == nil {
 		return map[string]any{"ok": false, "status": "no_account", "reason": "请先扫码登录", "relogin_required": true}, nil
 	}
-	checkedAt := b.svc.MarkAccountChecked()
+	checkedAt := b.svc.MarkAccountChecked(st.Account.Ref())
+	state := core.AccountCheckView{ID: st.Account.Ref(), CheckedAt: checkedAt, State: core.PublicCheckStateForBackend(st.Account.Online, st.Account.Status)}
+	check := b.svc.RecordAccountCheck(state.ID, checkedAt, state.State, "")
 	b.logf("账号检查完成：%s（保活已执行）", st.Account.Status)
 	return map[string]any{"ok": st.Account.Online, "status": st.Account.Status,
 		"openid": st.Account.OpenID, "nickname": st.Account.NickName,
-		"checked_at": checkedAt}, nil
+		"checked_at": checkedAt, "check": check}, nil
 }
 
-func (b *Backend) SelectAccount(ref string) error {
+func (b *Backend) SelectAccount(ref string) (any, error) {
+	beforeRaw, _ := b.svc.Call(b.ctx, "login_status", nil)
+	before, _ := beforeRaw.(map[string]any)
 	// Switch in the sidecar (multi-account, multi-channel) so subsequent
 	// launches use the new account's session, then keep the config mirror in sync.
 	if b.svc.Dump != nil {
 		if err := b.svc.Dump.SelectAccount(b.ctx, ref); err != nil {
 			b.logErr("切换当前账号", err, "account="+ref)
-			return err
+			return nil, err
 		}
 	}
 	if _, err := b.svc.Config.Update(b.ctx, map[string]any{"selected_account": ref}); err != nil {
-		return err
+		return nil, err
 	}
+	afterRaw, err := b.svc.Call(b.ctx, "login_status", nil)
+	if err != nil {
+		return map[string]any{"ok": false, "change": core.AccountFailureChangeResult("readback_unavailable", nil)}, nil
+	}
+	after, _ := afterRaw.(map[string]any)
+	change := core.AccountSelectChangeResult(before, after, ref)
+	after["change"] = change
 	b.logf("已切换当前账号")
-	return nil
+	return after, nil
 }
 
 // DeleteAccount removes one remembered account from the sidecar. The reference
@@ -607,12 +587,24 @@ func (b *Backend) DeleteAccount(ref string) (any, error) {
 	if b.svc.Dump == nil {
 		return map[string]any{"ok": false, "reason": "授权服务未初始化"}, nil
 	}
+	beforeRaw, _ := b.svc.Call(b.ctx, "login_status", nil)
+	before, _ := beforeRaw.(map[string]any)
 	if err := b.svc.Dump.DeleteAccount(b.ctx, ref); err != nil {
 		b.logErr("删除账号", err, "account="+ref)
 		return nil, err
 	}
+	afterRaw, err := b.svc.Call(b.ctx, "login_status", nil)
+	if err != nil {
+		return map[string]any{"ok": false, "reason": "readback_unavailable", "change": core.AccountFailureChangeResult("readback_unavailable", nil)}, nil
+	}
+	after, _ := afterRaw.(map[string]any)
+	change := core.AccountDeleteChangeResult(before, after, ref)
+	result := map[string]any{"ok": change.OK, "id": ref, "openid": ref, "change": change}
+	if !change.OK {
+		result["reason"] = change.Reason
+	}
 	b.logf("已删除账号")
-	return map[string]any{"ok": true, "id": ref, "openid": ref}, nil
+	return result, nil
 }
 
 // Avatar returns the profile image URL of the account identified by ref, not
@@ -658,7 +650,12 @@ func (b *Backend) QRCreate(channel string) (any, error) {
 	b.qrLastState = ""
 	b.mu.Unlock()
 	channel = strings.TrimSpace(channel)
-	if guiLoginChannelHidden(channel, "") {
+	switch strings.ToLower(channel) {
+	case "", "appstore", "yyb", "应用宝":
+		// App Store is hidden; the workbench only offers PC Manager login.
+		channel = "pcmgr"
+	}
+	if !core.PublicChannel(channel, "") {
 		return nil, fmt.Errorf("该登录渠道暂未开放")
 	}
 	if channel == "" {
@@ -691,9 +688,6 @@ func (b *Backend) LoginChannels() (any, error) {
 	}
 	items := make([]map[string]any, 0, len(channels))
 	for _, channel := range channels {
-		if guiLoginChannelHidden(channel.ID, channel.Name) {
-			continue
-		}
 		items = append(items, map[string]any{
 			"id": channel.ID, "name": channel.Name,
 			"available": channel.Available, "default": channel.Default,
@@ -914,6 +908,15 @@ func (b *Backend) SelectSession(session string) (map[string]any, error) {
 }
 
 func (b *Backend) Sessions() []map[string]any { return b.svc.Sessions() }
+
+// ActiveSession reports which session the runtime tools currently target, so
+// the UI can mark the selected mini program in the overview and dynamic page.
+func (b *Backend) ActiveSession() string {
+	if b == nil || b.svc == nil {
+		return ""
+	}
+	return b.svc.ActiveSessionID()
+}
 
 func (b *Backend) Tools() []ToolView {
 	tools, _, err := contract.Catalog()
