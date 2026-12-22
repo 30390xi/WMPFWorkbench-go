@@ -11,8 +11,26 @@ import (
 	"wmpfworkbench/internal/dumpclient"
 )
 
+const fixtureExe = `C:\fixture\wxapkg-dump.exe`
+
+func fixtureSidecar(download http.HandlerFunc) *httptest.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, _ *http.Request) {
+		sidecarOK(w, "health", map[string]any{"exe": fixtureExe, "pid": 4242})
+	})
+	mux.HandleFunc("/api/ilink/status", func(w http.ResponseWriter, _ *http.Request) {
+		sidecarOK(w, "ilink status", map[string]any{})
+	})
+	mux.HandleFunc("/api/ilink/account/keepalive", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("x-api-protocol", "1")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/api/ilink/download", download)
+	return httptest.NewServer(mux)
+}
+
 func testClient(base string) *dumpclient.Client {
-	return dumpclient.New(dumpclient.Options{BaseURL: base, AutoStart: false})
+	return dumpclient.New(dumpclient.Options{BaseURL: base, AutoStart: false, ExePath: fixtureExe})
 }
 
 func sidecarOK(w http.ResponseWriter, command string, data map[string]any) {
@@ -25,15 +43,11 @@ func sidecarOK(w http.ResponseWriter, command string, data map[string]any) {
 
 func TestStartReturnsImmediatelyAndStatusTracks(t *testing.T) {
 	// 模拟一个耗时 400ms 的下端：Start 必须立即返回，Status 能看到 running→done
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ilink/download" {
-			time.Sleep(400 * time.Millisecond)
-			sidecarOK(w, "ilink download", map[string]any{
-				"appid": "wx0000000000000006", "outDir": "/tmp/out"})
-			return
-		}
-		sidecarOK(w, "ilink status", map[string]any{})
-	}))
+	srv := fixtureSidecar(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		sidecarOK(w, "ilink download", map[string]any{
+			"appid": "wx0000000000000006", "outDir": "/tmp/out"})
+	})
 	defer srv.Close()
 	m := New(testClient(srv.URL))
 	start := time.Now()
@@ -111,15 +125,11 @@ func TestHistoryBounded(t *testing.T) {
 func TestCancelReleasesDownloadSlot(t *testing.T) {
 	entered := make(chan struct{}, downloadSlots+1)
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ilink/download" {
-			entered <- struct{}{}
-			<-release // hold the slot until the test releases all downloads
-			sidecarOK(w, "ilink download", map[string]any{})
-			return
-		}
-		sidecarOK(w, "ilink status", map[string]any{})
-	}))
+	srv := fixtureSidecar(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release // hold the slot until the test releases all downloads
+		sidecarOK(w, "ilink download", map[string]any{})
+	})
 	defer srv.Close()
 	defer close(release)
 	m := New(testClient(srv.URL))
@@ -167,23 +177,19 @@ func TestCancelReleasesDownloadSlot(t *testing.T) {
 func TestConcurrentDownloadsBounded(t *testing.T) {
 	var mu sync.Mutex
 	inFlight, maxInFlight := 0, 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/ilink/download" {
-			mu.Lock()
-			inFlight++
-			if inFlight > maxInFlight {
-				maxInFlight = inFlight
-			}
-			mu.Unlock()
-			time.Sleep(120 * time.Millisecond)
-			mu.Lock()
-			inFlight--
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": map[string]any{}})
-			return
+	srv := fixtureSidecar(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inFlight++
+		if inFlight > maxInFlight {
+			maxInFlight = inFlight
 		}
+		mu.Unlock()
+		time.Sleep(120 * time.Millisecond)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": map[string]any{}})
-	}))
+	})
 	defer srv.Close()
 	m := New(testClient(srv.URL))
 	for i := 0; i < 12; i++ {
@@ -195,6 +201,9 @@ func TestConcurrentDownloadsBounded(t *testing.T) {
 	mu.Lock()
 	peak := maxInFlight
 	mu.Unlock()
+	if peak == 0 {
+		t.Fatal("no download reached the fixture")
+	}
 	if peak > downloadSlots {
 		t.Fatalf("concurrent downloads=%d exceed gate=%d", peak, downloadSlots)
 	}
