@@ -1551,48 +1551,15 @@ const netMaxRequests = 50000
 // matches what the service itself considers fresh.
 const searchCacheTTL = 10 * time.Minute
 
-// searchAccountKey identifies the active account so cached online search
-// results from one account are never served after switching to another.
-func (s *Service) searchAccountKey() string {
-	if s.RemoteHome != "" {
-		if raw, err := os.ReadFile(filepath.Join(s.RemoteHome, "account.json")); err == nil {
-			var doc struct {
-				Account struct {
-					Provider string `json:"provider"`
-					Identity string `json:"identity"`
-					OpenID   string `json:"openid"`
-				} `json:"account"`
-			}
-			if json.Unmarshal(raw, &doc) == nil {
-				provider := strings.ToLower(strings.TrimSpace(doc.Account.Provider))
-				if identity := strings.TrimSpace(doc.Account.Identity); identity != "" {
-					return provider + ":" + identity
-				}
-				if openID := strings.TrimSpace(doc.Account.OpenID); openID != "" {
-					return provider + ":" + openID
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func (s *Service) searchCacheKey(source, keyword string) string {
-	if accountKey := s.searchAccountKey(); accountKey != "" {
-		return accountKey + "|" + source + "|" + keyword
-	}
-	return source + "|" + keyword
-}
-
 // lookupSearchCache serves a keyword from the local cache when the cached
 // result has at least as many items as the caller asked for. Asking for more
 // than what is cached re-queries the service instead of returning a short list.
-func (s *Service) lookupSearchCache(ctx context.Context, source, keyword string, limit int) (map[string]any, bool) {
+func (s *Service) lookupSearchCache(ctx context.Context, scope, source, keyword string, limit int) (map[string]any, bool) {
 	store := s.networkStore()
-	if store == nil {
+	if store == nil || scope == "" {
 		return nil, false
 	}
-	entry, err := store.GetSearchCache(ctx, s.searchCacheKey(source, keyword), searchCacheTTL)
+	entry, err := store.GetSearchCache(ctx, scope+"|"+source+"|"+keyword, searchCacheTTL)
 	if err != nil || entry == nil {
 		return nil, false
 	}
@@ -1626,9 +1593,9 @@ func (s *Service) lookupSearchCache(ctx context.Context, source, keyword string,
 }
 
 // saveSearchCache persists an online search result so identical keywords reuse it.
-func (s *Service) saveSearchCache(ctx context.Context, source, keyword string, payload map[string]any) {
+func (s *Service) saveSearchCache(ctx context.Context, scope, source, keyword string, payload map[string]any) {
 	store := s.networkStore()
-	if store == nil || payload == nil {
+	if store == nil || payload == nil || scope == "" || s.Dump.SearchScope(ctx) != scope {
 		return
 	}
 	list, ok := payload["items"].([]any)
@@ -1644,7 +1611,7 @@ func (s *Service) saveSearchCache(ctx context.Context, source, keyword string, p
 		"cache_seconds": payload["cache_seconds"],
 	})
 	_ = store.PutSearchCache(ctx, netdb.SearchCacheEntry{
-		Key: s.searchCacheKey(source, keyword), Source: source, Keyword: keyword,
+		Key: scope + "|" + source + "|" + keyword, Source: source, Keyword: keyword,
 		Items: raw, ItemCount: len(list), Extra: extra, CreatedMS: time.Now().UnixMilli(),
 	})
 }
@@ -1667,8 +1634,10 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 	// Online sources hit the account's upstream service; a cached result with
 	// enough items is reused instead of re-requesting.
 	online := source == "wechat" || source == "yyb" || source == "online"
-	if online {
-		if hit, ok := s.lookupSearchCache(ctx, source, keyword, limit); ok {
+	scope := ""
+	if online && s.networkStore() != nil {
+		scope = s.Dump.SearchScope(ctx)
+		if hit, ok := s.lookupSearchCache(ctx, scope, source, keyword, limit); ok && s.Dump.SearchScope(ctx) == scope {
 			return hit, nil
 		}
 	}
@@ -1720,7 +1689,7 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 				}
 			}
 		}
-		s.saveSearchCache(ctx, source, keyword, out)
+		s.saveSearchCache(ctx, scope, source, keyword, out)
 		return out, nil
 	case "yyb", "online":
 		out, err := s.Online.Search(ctx, keyword, limit)
@@ -1728,7 +1697,7 @@ func (s *Service) searchMiniPrograms(ctx context.Context, args map[string]any) (
 			return map[string]any{"keyword": keyword, "source": "yyb", "grade": "blocked", "error": err.Error()}, nil
 		}
 		out["source"] = "yyb"
-		s.saveSearchCache(ctx, source, keyword, out)
+		s.saveSearchCache(ctx, scope, source, keyword, out)
 		return out, nil
 	default: // offline
 		items, err := s.Local.Search(ctx, keyword, limit)

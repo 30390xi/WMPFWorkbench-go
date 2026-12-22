@@ -142,14 +142,40 @@ type ChannelOption struct {
 	Default   bool   `json:"default"`
 }
 
+// SearchScope binds a cache entry to one selection, including a switch away
+// and back. An unavailable or older sidecar disables caching, not searching.
+func (c *Client) SearchScope(ctx context.Context) string {
+	if c == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	status, err := c.Status(ctx)
+	selected := status.Account
+	if err != nil || selected == nil || !selected.Current || !selected.Online || selected.Provider != "pcmgr" || strings.TrimSpace(selected.Identity) == "" {
+		return ""
+	}
+	revision := status.SelectionRevision
+	if len(revision) != 32 || strings.Trim(revision, "0123456789abcdef") != "" {
+		return ""
+	}
+	for _, row := range status.Accounts {
+		if row.Current && (row.Provider != selected.Provider || row.Identity != selected.Identity || !row.Online) {
+			return ""
+		}
+	}
+	return "selection:" + revision
+}
+
 // Status is the public account state returned by /api/ilink/status.
 type Status struct {
-	Implementation string        `json:"implementation"`
-	Account        *AccountView  `json:"account"`
-	Accounts       []AccountView `json:"accounts"`
-	Warnings       []string      `json:"warnings"`
-	Version        string        `json:"-"`
-	Protocol       int           `json:"-"`
+	SelectionRevision string        `json:"selectionRevision"`
+	Implementation    string        `json:"implementation"`
+	Account           *AccountView  `json:"account"`
+	Accounts          []AccountView `json:"accounts"`
+	Warnings          []string      `json:"warnings"`
+	Version           string        `json:"-"`
+	Protocol          int           `json:"-"`
 }
 
 // KeepAliveResult is the public result of /api/ilink/account/keepalive.

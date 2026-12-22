@@ -3,15 +3,18 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"wmpfworkbench/internal/account"
 	"wmpfworkbench/internal/app"
 	"wmpfworkbench/internal/config"
 	"wmpfworkbench/internal/launch"
+	"wmpfworkbench/internal/netdb"
 )
 
 type inventoryRuntime struct {
@@ -155,25 +158,39 @@ func TestLoginStatusReportsServiceState(t *testing.T) {
 	}
 }
 
-func TestSearchCacheKeyFollowsActiveAccount(t *testing.T) {
-	dir := t.TempDir()
-	s := &Service{RemoteHome: dir}
-	write := func(provider, identity, openid string) {
-		t.Helper()
-		raw := fmt.Sprintf(`{"schema":2,"account":{"provider":%q,"identity":%q,"openid":%q}}`, provider, identity, openid)
-		if err := os.WriteFile(filepath.Join(dir, "account.json"), []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
+func TestSearchCacheFollowsSidecarRevision(t *testing.T) {
+	var revision atomic.Int32
+	srv := channelServer(t, "/api/ilink/status", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"ok":true,"protocol":1,"command":"ilink status","version":"1.0.1","data":{"selectionRevision":"%032x","account":{"provider":"pcmgr","identity":"pcmgr:1","online":true,"current":true}}}`, revision.Load())
+	})
+	defer srv.Close()
+	s := dumpTestService(t, srv.URL)
+	db, err := netdb.Open(filepath.Join(t.TempDir(), "network.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s.netDB = db
+	ctx := context.Background()
+	first := s.Dump.SearchScope(ctx)
+	if first == "" {
+		t.Fatal("no scope")
+	}
+	payload := map[string]any{"items": []any{"fixture"}}
+	s.saveSearchCache(ctx, first, "wechat", "one", payload)
+	if _, ok := s.lookupSearchCache(ctx, first, "wechat", "one", 1); !ok {
+		t.Fatal("missing cache entry")
+	}
+	revision.Add(1)
+	next := s.Dump.SearchScope(ctx)
+	if _, ok := s.lookupSearchCache(ctx, next, "wechat", "one", 1); ok || next == "" {
+		t.Fatal("stale cache after switch")
+	}
+	s.saveSearchCache(ctx, first, "wechat", "late", payload)
+	for _, scope := range []string{first, next, ""} {
+		if _, ok := s.lookupSearchCache(ctx, scope, "wechat", "late", 1); ok {
+			t.Fatal("late result persisted")
 		}
-	}
-	write("pcmgr", "pcmgr:1", "open-a")
-	first := s.searchCacheKey("wechat", "记账")
-	write("pcmgr", "pcmgr:2", "open-b")
-	second := s.searchCacheKey("wechat", "记账")
-	if first == second || !strings.Contains(first, "pcmgr:pcmgr:1") || !strings.Contains(second, "pcmgr:pcmgr:2") {
-		t.Fatalf("cache keys did not follow account switch: %q / %q", first, second)
-	}
-	if !strings.HasSuffix(first, "|wechat|记账") {
-		t.Fatalf("cache key lost source/keyword: %q", first)
 	}
 }
 
