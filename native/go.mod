@@ -9,7 +9,6 @@ require (
 	github.com/wailsapp/wails/v2 v2.10.2
 	golang.org/x/sys v0.34.0
 	modernc.org/sqlite v1.38.2
-	yyb_go v0.0.0-00010101000000-000000000000
 )
 
 require (
@@ -81,5 +80,3 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
-
-replace yyb_go => ./services/login
