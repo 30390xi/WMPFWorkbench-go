@@ -7,14 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-	"wmpfworkbench/internal/account"
 	"wmpfworkbench/internal/app"
 	"wmpfworkbench/internal/bridge"
 	"wmpfworkbench/internal/config"
@@ -349,47 +346,6 @@ func TestBridgeDiagnosticsPersisted(t *testing.T) {
 
 // A -10 rejection must trigger exactly one ticket refresh through the login
 // service; normal launches never call this path.
-func TestRefreshTicketCallsLoginService(t *testing.T) {
-	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/accounts/refresh" {
-			calls++
-			w.Write([]byte(`{"code":0,"data":{"status":"alive"}}`))
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-	p, _ := app.Resolve(t.TempDir())
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if _, err := cfg.Update(context.Background(), map[string]any{"login_mode": "legacy", "login_url": srv.URL, "login_token": "fixture", "selected_account": "acct"}); err != nil {
-		t.Fatal(err)
-	}
-	m := New(p, cfg, account.New(cfg))
-	if err := m.refreshTicket(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatal("ticket refresh not called", calls)
-	}
-}
-
-func TestRefreshTicketRequiresAliveStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"code":0,"data":{"status":"expired"}}`))
-	}))
-	defer srv.Close()
-	p, _ := app.Resolve(t.TempDir())
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if _, err := cfg.Update(context.Background(), map[string]any{"login_mode": "legacy", "login_url": srv.URL, "login_token": "fixture", "selected_account": "acct"}); err != nil {
-		t.Fatal(err)
-	}
-	m := New(p, cfg, account.New(cfg))
-	if err := m.refreshTicket(context.Background()); err == nil || !strings.Contains(err.Error(), "未确认有效") {
-		t.Fatalf("non-alive account refresh must block retry, got %v", err)
-	}
-}
-
 func TestAttemptPathsIsolateRetryInputsAndGate(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "session")
 	first := pathsForAttempt(root, 1)

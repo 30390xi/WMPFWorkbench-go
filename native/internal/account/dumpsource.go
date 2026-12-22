@@ -76,74 +76,6 @@ func RemoteHome() string {
 
 func dumpRemoteHome() string { return RemoteHome() }
 
-// MigrateDumpRemoteHome copies a legacy AppData account into a new workbench
-// remote home. It never overwrites an existing target account and skips safely
-// when the legacy account does not exist.
-func MigrateDumpRemoteHome(target string) error {
-	if target == "" {
-		return nil
-	}
-	target, err := filepath.Abs(target)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(target, "account.json")); err == nil {
-		return nil
-	}
-	base := os.Getenv("APPDATA")
-	if base == "" {
-		base, _ = os.UserHomeDir()
-	}
-	legacy, err := filepath.Abs(filepath.Join(base, "wxapkg-dump", "remote"))
-	if err != nil || legacy == target {
-		return nil
-	}
-	if _, err := os.Stat(filepath.Join(legacy, "account.json")); err != nil {
-		return nil
-	}
-	if err := os.MkdirAll(target, 0700); err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(filepath.Join(legacy, "account.json"))
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(target, "account.json"), raw, 0600); err != nil {
-		return err
-	}
-	copyDirectory(filepath.Join(legacy, "accounts"), filepath.Join(target, "accounts"))
-	return nil
-}
-
-func copyDirectory(src, dst string) {
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(dst, 0700)
-	for _, entry := range entries {
-		if entry.Type()&os.ModeSymlink != 0 {
-			continue
-		}
-		from, to := filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())
-		if entry.IsDir() {
-			copyDirectory(from, to)
-			continue
-		}
-		raw, err := os.ReadFile(from)
-		if err != nil {
-			continue
-		}
-		if _, err := os.Stat(to); err == nil {
-			continue
-		}
-		_ = os.WriteFile(to, raw, 0600)
-	}
-}
-
-// readDumpAccount returns the credential map and session envelope in the
-// exact shape account.Client.Session() expects, sourced from the sidecar's
-// account.json. No network/token is involved.
 func readDumpAccount(cfg *config.Store) (map[string]any, map[string]any, error) {
 	return readDumpAccountFile(filepath.Join(dumpRemoteHome(), "account.json"))
 }
@@ -317,14 +249,6 @@ func canonicalProvider(raw string) string {
 	}
 }
 
-func dumpMode(cfg *config.Store) bool {
-	if cfg == nil {
-		return false
-	}
-	v, err := cfg.Read()
-	return err == nil && config.LoginMode(v) == config.LoginModeDump
-}
-
 // ProfileScope returns a stable runtime-profile suffix for the selected dump
 // account when its channel cannot share the default App Store profile. The
 // WMPF runtime keeps the logged-in account in its profile; a forced
@@ -332,7 +256,7 @@ func dumpMode(cfg *config.Store) bool {
 // as another account is rejected with -10. App Store accounts return "" so they
 // keep using the legacy default profile directory unchanged.
 func (c *Client) ProfileScope(ctx context.Context) string {
-	if c == nil || c.Config == nil || !dumpMode(c.Config) {
+	if c == nil || c.Config == nil {
 		return ""
 	}
 	env, creds, err := readDumpAccount(c.Config)
@@ -369,32 +293,6 @@ func (c *Client) ProfileScope(ctx context.Context) string {
 	}, provider)
 	sum := sha256.Sum256([]byte(provider + "\x00" + identity))
 	return scopeProvider + "-" + hex.EncodeToString(sum[:8])
-}
-
-// dumpRequest handles the legacy Request() paths from the sidecar's account
-// file so callers (online search / launch) never touch the old 18766 service.
-func (c *Client) dumpRequest(path, method string) (any, error) {
-	env, creds, err := readDumpAccount(c.Config)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case strings.HasPrefix(path, "/internal/session"):
-		return map[string]any{"credentials": env["credentials"], "login_buffer": env["login_buffer"], "account": env["account"]}, nil
-	case path == "/accounts" && method == "GET":
-		return []any{env["account"]}, nil
-	case path == "/accounts/refresh":
-		return map[string]any{"status": "alive"}, nil
-	case strings.HasPrefix(path, "/accounts/avatar"):
-		return nil, errors.New("头像请从授权服务读取")
-	}
-	_ = creds
-	return nil, errors.New("不支持的账号操作: " + method + " " + path)
-}
-
-// dumpSession builds a Session directly from the sidecar account file.
-func (c *Client) dumpSession(ctx context.Context) (Session, error) {
-	return c.dumpSessionFor(ctx, "")
 }
 
 func (c *Client) dumpSessionFor(ctx context.Context, accountID string) (Session, error) {

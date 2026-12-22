@@ -90,7 +90,6 @@ func (b *Backend) Startup(ctx context.Context) {
 		b.logf("释放内置组件失败：%s", b.bundleError)
 	}
 	// Stream account-client diagnostics into the GUI log panel.
-	b.svc.Account.Logf = b.logf
 	// The HTTP MCP endpoint in the clipboard config must actually listen, or
 	// clients report "fetch failed"; the GUI therefore owns its lifecycle.
 	if values, err := b.svc.Config.Read(); err == nil && values["mcp_enabled"] != false {

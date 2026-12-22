@@ -35,32 +35,6 @@ func TestDumpModeSessionFromFile(t *testing.T) {
 	}
 }
 
-func TestDumpModeRequestNoLegacyService(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("WXAPKG_REMOTE_HOME", home)
-	jsonData := `{"schema":2,"account":{"openid":"owTEST","state":"online","session":{"login_buffer":"BUF","ual":{"access_token":"TOK","open_id":"owTEST"}}}}`
-	if err := os.WriteFile(filepath.Join(home, "account.json"), []byte(jsonData), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	_, _ = cfg.Update(context.Background(), map[string]any{"login_mode": "dump"})
-	r, err := New(cfg).Request(context.Background(), "/accounts", "GET", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	items, _ := r.([]any)
-	if len(items) != 1 {
-		t.Fatalf("accounts=%v", r)
-	}
-	refreshed, err := New(cfg).Request(context.Background(), "/accounts/refresh", "POST", map[string]any{"ref": "x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m, ok := refreshed.(map[string]any); !ok || m["status"] != "alive" {
-		t.Fatalf("refresh=%v", refreshed)
-	}
-}
-
 func TestPersistDumpTokens(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("WXAPKG_REMOTE_HOME", home)

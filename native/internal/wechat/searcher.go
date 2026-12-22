@@ -136,76 +136,6 @@ func asString(v any) string {
 	return ""
 }
 
-// ensurePCMgrSessionRouting upgrades legacy PC Manager account.json records
-// with the session routing fields wx-search reads; the Rust sidecar defaults
-// to App Store when session.provider is missing.
-func ensurePCMgrSessionRouting(store string) {
-	path := filepath.Join(store, "account.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var root map[string]any
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return
-	}
-	acc, _ := root["account"].(map[string]any)
-	if acc == nil {
-		acc = root
-	}
-	provider := strings.ToLower(strings.TrimSpace(asString(acc["provider"])))
-	sess, _ := acc["session"].(map[string]any)
-	if sess == nil {
-		return
-	}
-	if provider == "" {
-		if creds, ok := sess["credentials"].(map[string]any); ok {
-			provider = strings.ToLower(strings.TrimSpace(asString(creds["provider"])))
-		}
-		if provider == "" {
-			provider = strings.ToLower(strings.TrimSpace(asString(sess["provider"])))
-		}
-	}
-	if provider != "pcmgr" {
-		return
-	}
-	changed := false
-	set := func(key string, value any) {
-		if existing, ok := sess[key]; ok && existing != nil && existing != "" {
-			return
-		}
-		sess[key] = value
-		changed = true
-	}
-	set("provider", "pcmgr")
-	set("ilink_app_id", "ilinkapp_060000b7b93f6c")
-	set("host", "shortcloud.weixin.com")
-	set("client_ver", float64(671092786))
-	if !changed {
-		return
-	}
-	encoded, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return
-	}
-	encoded = append(encoded, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".account-*.tmp")
-	if err != nil {
-		return
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(encoded); err != nil {
-		_ = tmp.Close()
-		return
-	}
-	_ = tmp.Chmod(0o600)
-	if err := tmp.Close(); err != nil {
-		return
-	}
-	_ = os.Rename(tmpName, path)
-}
-
 // Search runs the sidecar and returns its normalised JSON payload. appid is the
 // host appid used by the transfer envelope; pass the caller's active mini
 // program so a machine that never installed the built-in default still works.
@@ -213,7 +143,6 @@ func (s *Searcher) Search(ctx context.Context, keyword string, limit int, appid 
 	if reason := s.UnavailableReason(); reason != "" {
 		return nil, errors.New(reason)
 	}
-	ensurePCMgrSessionRouting(s.Store)
 	keyword = strings.TrimSpace(keyword)
 	if keyword == "" {
 		return nil, errors.New("关键词不能为空")

@@ -1323,65 +1323,7 @@ func (m *Manager) run(ctx context.Context, s *session) {
 		}
 		close(s.done)
 	}()
-	for attempt := 0; attempt < 2; attempt++ {
-		m.mu.Lock()
-		s.attemptErrorCode = 0
-		if attempt > 0 {
-			s.state = "starting"
-			s.message = ""
-		}
-		m.mu.Unlock()
-		retry, err := m.attempt(ctx, s, attempt+1, attempt == 1)
-		runErr = err
-		if !retry || ctx.Err() != nil {
-			return
-		}
-		if attempt == 0 {
-			if err := m.refreshTicket(ctx); err != nil {
-				m.mu.Lock()
-				s.state = "starting"
-				s.message = "票据刷新失败：" + err.Error()
-				m.mu.Unlock()
-				return
-			}
-			m.mu.Lock()
-			s.state = "starting"
-			s.message = fmt.Sprintf("账号登录失败（error_code=%v），正在刷新账号票据后重试", s.attemptErrorCode)
-			m.mu.Unlock()
-		}
-	}
-	// Both attempts hit the runtime's ticket rejection (or the second mint
-	// failed while cooling down): the final error must say so.
-	m.mu.Lock()
-	if s.state != "error" && !strings.Contains(s.message, "仍失败") {
-		s.message += "；重试后仍失败，请稍后重试或重新扫码"
-	}
-	m.mu.Unlock()
-}
-
-// refreshTicket asks the login service to renew the selected account ticket.
-// It is only called after a -10 rejection, never on normal launches.
-func (m *Manager) refreshTicket(ctx context.Context) error {
-	if m.Account == nil {
-		return errors.New("缺少账号客户端")
-	}
-	values, err := m.Config.Read()
-	if err != nil {
-		return err
-	}
-	ref := config.String(values, "selected_account")
-	if ref == "" {
-		return errors.New("未选择账号")
-	}
-	result, err := m.Account.Request(ctx, "/accounts/refresh", "POST", map[string]any{"ref": ref})
-	if err != nil {
-		return err
-	}
-	state, ok := result.(map[string]any)
-	if !ok || state["status"] != "alive" {
-		return errors.New("账号刷新未确认有效，不能使用旧票据重试")
-	}
-	return nil
+	_, runErr = m.attempt(ctx, s, 1, false)
 }
 
 // attemptPaths gives every retry its own inputs/gate/worker config. Reusing

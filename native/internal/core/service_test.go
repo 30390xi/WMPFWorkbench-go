@@ -12,7 +12,6 @@ import (
 	"wmpfworkbench/internal/app"
 	"wmpfworkbench/internal/config"
 	"wmpfworkbench/internal/launch"
-	"wmpfworkbench/internal/loginsvc"
 )
 
 type inventoryRuntime struct {
@@ -132,7 +131,7 @@ func TestLoginStatusReportsServiceState(t *testing.T) {
 	if _, err := cfg.Update(context.Background(), map[string]any{"login_url": "http://127.0.0.1:1", "login_port": float64(1), "login_token": "fixture", "selected_account": "acct", "login_mode": "legacy"}); err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{Paths: p, Config: cfg, Account: account.New(cfg), LoginSvc: loginsvc.New(p, cfg)}
+	s := &Service{Paths: p, Config: cfg, Account: account.New(cfg)}
 	out, err := s.Call(context.Background(), "login_status", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -142,13 +141,13 @@ func TestLoginStatusReportsServiceState(t *testing.T) {
 	if !ok {
 		t.Fatal("missing login service state", result)
 	}
-	if service["running"] != false || service["url"] != "http://127.0.0.1:1" {
+	if service["running"] != false || service["healthy"] != false || service["url"] != nil {
 		t.Fatal("unexpected service state", service)
 	}
 	if service["binary"] != nil || service["workspace"] != nil {
 		t.Fatal("login service exposed a work path", service)
 	}
-	if result["error"] == nil {
+	if result["state"] != "unknown" || result["complete"] != false {
 		t.Fatal("missing service must be reported", result)
 	}
 	if strings.Contains(fmt.Sprint(result), "fixture") {

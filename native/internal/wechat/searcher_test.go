@@ -1,7 +1,7 @@
 package wechat
 
 import (
-	"encoding/json"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,28 +32,22 @@ func TestSearcherRejectsHiddenProviderAccounts(t *testing.T) {
 	}
 }
 
-func TestSearcherAllowsPCManagerAndUpgradesRouting(t *testing.T) {
+func TestSearcherAllowsPCManagerWithoutRewritingAccount(t *testing.T) {
 	legacy := `{"schema":2,"account":{"identity":"pcmgr:42","provider":"pcmgr","session":{"login_buffer":"bG9naW4=","credentials":{"provider":"pcmgr","extra":{"account_id":"42"}}}},"extra_top":"keep"}`
 	store, exe := writeAccountStore(t, legacy)
 	s := &Searcher{Exe: exe, Store: store}
 	if !s.Available() {
 		t.Fatalf("pcmgr account unavailable: %s", s.UnavailableReason())
 	}
-	ensurePCMgrSessionRouting(store)
+	if _, err := s.Search(context.Background(), "fixture", 1, ""); err == nil {
+		t.Fatal("stub unexpectedly succeeded")
+	}
 	raw, err := os.ReadFile(filepath.Join(store, "account.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if doc["extra_top"] != "keep" {
-		t.Fatalf("unrelated top-level field lost: %v", doc)
-	}
-	sess := doc["account"].(map[string]any)["session"].(map[string]any)
-	if sess["provider"] != "pcmgr" || sess["ilink_app_id"] != "ilinkapp_060000b7b93f6c" || sess["host"] != "shortcloud.weixin.com" || sess["client_ver"] != float64(671092786) {
-		t.Fatalf("routing = %v", sess)
+	if string(raw) != legacy {
+		t.Fatal("search changed wx-dump account")
 	}
 }
 
@@ -64,7 +58,7 @@ func TestSearcherAllowsAppStoreAccount(t *testing.T) {
 		t.Fatalf("appstore account unavailable: %s", s.UnavailableReason())
 	}
 	before, _ := os.ReadFile(filepath.Join(store, "account.json"))
-	ensurePCMgrSessionRouting(store)
+	_, _ = s.Search(context.Background(), "fixture", 1, "")
 	after, _ := os.ReadFile(filepath.Join(store, "account.json"))
 	if string(before) != string(after) {
 		t.Fatal("non-PCMgr account must not be rewritten")

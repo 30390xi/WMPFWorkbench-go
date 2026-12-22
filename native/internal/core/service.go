@@ -26,7 +26,6 @@ import (
 	"wmpfworkbench/internal/export"
 	"wmpfworkbench/internal/hostruntime"
 	"wmpfworkbench/internal/launch"
-	"wmpfworkbench/internal/loginsvc"
 	"wmpfworkbench/internal/netdb"
 	"wmpfworkbench/internal/netlog"
 	"wmpfworkbench/internal/source"
@@ -928,18 +927,17 @@ type twoHopSession struct {
 }
 
 type Service struct {
-	Paths    app.Paths
-	Config   *config.Store
-	Account  *account.Client
-	Local    *catalog.Local
-	Online   *catalog.Online
-	Wechat   *wechat.Searcher
-	Jobs     *wxapkg.Manager
-	LoginSvc *loginsvc.Manager
-	Dump     *dumpclient.Client
-	Exports  *export.Manager
-	Dynamic  *dynamic.Manager
-	Runtime  Runtime
+	Paths   app.Paths
+	Config  *config.Store
+	Account *account.Client
+	Local   *catalog.Local
+	Online  *catalog.Online
+	Wechat  *wechat.Searcher
+	Jobs    *wxapkg.Manager
+	Dump    *dumpclient.Client
+	Exports *export.Manager
+	Dynamic *dynamic.Manager
+	Runtime Runtime
 	// RemoteHome and DumpWorkspace are resolved at construction and exposed for
 	// login diagnostics. Credentials are never stored here.
 	RemoteHome    string
@@ -1000,7 +998,6 @@ func New(p app.Paths) *Service {
 	if os.Getenv("WXAPKG_REMOTE_HOME") == "" {
 		_ = os.Setenv("WXAPKG_REMOTE_HOME", remoteHome)
 	}
-	_ = account.MigrateDumpRemoteHome(remoteHome)
 	a := account.New(cfg)
 	tool := filepath.Join(p.Root, "build", "wxapkg-offline.exe")
 	if v := os.Getenv("WMPF_WXAPKG_TOOL"); v != "" {
@@ -1028,7 +1025,7 @@ func New(p app.Paths) *Service {
 	})
 	launchClient := launch.New(a)
 	runtimeManager := hostruntime.New(p, cfg, a)
-	svc := &Service{Paths: p, Config: cfg, Account: a, Local: catalog.NewLocal(p), Online: catalog.NewOnline(a), Wechat: &wechat.Searcher{Exe: wechat.Locate(p.Data), Store: remoteHome}, Jobs: wxapkg.New(p, tool), LoginSvc: loginsvc.New(p, cfg), Dump: dump, Exports: export.New(dump), Runtime: runtimeManager, RemoteHome: remoteHome, DumpWorkspace: workspace, twoHop: map[string]twoHopSession{}, breakpoints: newBreakpointTool(), fetch: newFetchTool(), network: newNetworkTool(), breakpointsMap: map[string]*BreakpointTool{}, fetches: map[string]*FetchTool{}, networks: map[string]*NetworkTool{}, automations: map[string]*SessionAutomation{}}
+	svc := &Service{Paths: p, Config: cfg, Account: a, Local: catalog.NewLocal(p), Online: catalog.NewOnline(a), Wechat: &wechat.Searcher{Exe: wechat.Locate(p.Data), Store: remoteHome}, Jobs: wxapkg.New(p, tool), Dump: dump, Exports: export.New(dump), Runtime: runtimeManager, RemoteHome: remoteHome, DumpWorkspace: workspace, twoHop: map[string]twoHopSession{}, breakpoints: newBreakpointTool(), fetch: newFetchTool(), network: newNetworkTool(), breakpointsMap: map[string]*BreakpointTool{}, fetches: map[string]*FetchTool{}, networks: map[string]*NetworkTool{}, automations: map[string]*SessionAutomation{}}
 	if store, err := netdb.Open(filepath.Join(p.Data, "desktop", "network.db")); err == nil {
 		svc.netDB = store
 		svc.maintStop = make(chan struct{})
@@ -1165,11 +1162,7 @@ func (s *Service) Close() {
 	if s.Jobs != nil {
 		s.Jobs.Close()
 	}
-	if s.LoginSvc != nil {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = s.LoginSvc.Stop(stopCtx)
-		cancel()
-	}
+
 }
 func (s *Service) Sessions() []map[string]any {
 	rows := []map[string]any{}
@@ -1578,13 +1571,6 @@ func (s *Service) searchAccountKey() string {
 				if openID := strings.TrimSpace(doc.Account.OpenID); openID != "" {
 					return provider + ":" + openID
 				}
-			}
-		}
-	}
-	if s.Config != nil {
-		if cfg, err := s.Config.Read(); err == nil {
-			if ref := strings.TrimSpace(config.String(cfg, "selected_account")); ref != "" {
-				return ref
 			}
 		}
 	}

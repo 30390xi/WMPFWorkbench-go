@@ -78,8 +78,8 @@ func TestQueryAccountStatusSyntheticCases(t *testing.T) {
 	}
 }
 
-func TestQueryAccountStatusEmptyOrUnknownLoginModeUsesDump(t *testing.T) {
-	for _, mode := range []string{"", "weird"} {
+func TestQueryAccountStatusAlwaysUsesDump(t *testing.T) {
+	for _, mode := range []string{"", "weird", "legacy", " Legacy ", "dump"} {
 		srv := channelServer(t, "/api/ilink/status", func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "command": "ilink status",
 				"version": "1.0.1", "protocol": 1,
