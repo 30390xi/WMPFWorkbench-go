@@ -1,7 +1,6 @@
 package account
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 )
@@ -33,8 +32,8 @@ func InspectDumpAccount() DumpAccountInfo {
 		return out
 	}
 	out.Exists = true
-	var f dumpAccountFile
-	if err := json.Unmarshal(raw, &f); err != nil {
+	f, err := decodeDumpAccount(raw)
+	if err != nil {
 		out.ParseError = err.Error()
 		return out
 	}

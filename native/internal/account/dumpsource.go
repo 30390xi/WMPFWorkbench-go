@@ -113,24 +113,38 @@ func accountMatchesID(id string, env, creds map[string]any) bool {
 	return false
 }
 
+// Decode the mirror consistently for diagnostics and normal reads. Keep the
+// unversioned legacy shape but never guess the meaning of a newer schema.
+func decodeDumpAccount(raw []byte) (dumpAccountFile, error) {
+	var f dumpAccountFile
+	var fields map[string]json.RawMessage
+	invalid := errors.New("invalid wx-dump account record")
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return f, invalid
+	}
+	// Existing Windows mirrors also use schema 3. Only wx-dump writes records.
+	if schema, ok := fields["schema"]; ok {
+		if json.Unmarshal(schema, &f.Schema) != nil || f.Schema < 1 || f.Schema > 3 {
+			return f, errors.New("unsupported wx-dump account schema")
+		}
+	}
+	if inner, ok := fields["account"]; ok {
+		raw = inner
+	}
+	if err := json.Unmarshal(raw, &f.Account); err != nil {
+		return dumpAccountFile{}, invalid
+	}
+	return f, nil
+}
+
 func readDumpAccountFile(path string) (map[string]any, map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, errors.New("授权账号文件不存在，请先扫码登录")
 	}
-	var f dumpAccountFile
-	// `account.json` wraps the record in {"schema","account"}; the per-account
-	// files under accounts/ are the bare record. Accept both shapes.
-	var probe map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &probe); err != nil {
-		return nil, nil, errors.New("授权账号文件损坏")
-	}
-	if inner, ok := probe["account"]; ok {
-		if err := json.Unmarshal(inner, &f.Account); err != nil {
-			return nil, nil, errors.New("授权账号文件损坏")
-		}
-	} else if err := json.Unmarshal(raw, &f.Account); err != nil {
-		return nil, nil, errors.New("授权账号文件损坏")
+	f, err := decodeDumpAccount(raw)
+	if err != nil {
+		return nil, nil, err
 	}
 	u := f.credentials()
 	// The account key is channel-scoped; older files only carry the openid, and a

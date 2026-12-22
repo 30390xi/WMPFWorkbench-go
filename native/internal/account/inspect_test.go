@@ -29,3 +29,21 @@ func TestInspectDumpAccountNoSecrets(t *testing.T) {
 		t.Fatalf("secret leaked in diagnostic: %+v", info)
 	}
 }
+
+func TestInspectAndLoadRejectUnsupportedSchema(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WXAPKG_REMOTE_HOME", home)
+	for _, schema := range []string{"null", "4", "0", `"2"`, "-1"} {
+		raw := `{"schema":` + schema + `,"account":{"openid":"sample","session":{"login_buffer":"fixture"}}}`
+		if err := os.WriteFile(filepath.Join(home, "account.json"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		info := InspectDumpAccount()
+		if !info.Exists || info.ParseError == "" || info.HasLoginBuffer || info.OpenID != "" {
+			t.Fatalf("accepted schema %s", schema)
+		}
+		if _, _, err := readDumpAccount(nil); err == nil || err.Error() != info.ParseError {
+			t.Fatalf("different load and diagnostic results for %s", schema)
+		}
+	}
+}
