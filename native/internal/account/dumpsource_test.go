@@ -55,12 +55,8 @@ func TestAccountKeyAndSessionFor(t *testing.T) {
 	if key := client.AccountKey(context.Background()); key != "owACC_A" {
 		t.Fatalf("AccountKey = %q, want owACC_A", key)
 	}
-	sB, err := client.SessionFor(context.Background(), "owACC_B")
-	if err != nil {
-		t.Fatalf("SessionFor(owACC_B): %v", err)
-	}
-	if sB.SDKToken != "TOKB" || sB.LoginBuffer != "BUFB" || sB.Pairs["openid"] != "owACC_B" {
-		t.Fatalf("unexpected SessionFor(owACC_B): %+v", sB)
+	if _, err := client.SessionFor(context.Background(), "owACC_B"); err == nil {
+		t.Fatal("used an unselected account")
 	}
 	if _, err := client.SessionFor(context.Background(), "../account"); err == nil {
 		t.Fatalf("expected path traversal accountID to fail")
@@ -118,6 +114,12 @@ func TestDumpAccountForFindsTheSelectedChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
+	if _, _, err := readDumpAccountFor(cfg, "pcmgr:42"); err == nil {
+		t.Fatal("read unselected account")
+	}
+	if err := os.WriteFile(filepath.Join(home, "account.json"), []byte(pcmgr), 0600); err != nil {
+		t.Fatal(err)
+	}
 	env, _, err := readDumpAccountFor(cfg, "pcmgr:42")
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +127,12 @@ func TestDumpAccountForFindsTheSelectedChannel(t *testing.T) {
 	if env["launch_buffer"] != "PBUF" {
 		t.Fatalf("wrong account file picked: %v", env)
 	}
-	// An openid still addresses the same row.
+	if _, _, err := readDumpAccountFor(cfg, "owA"); err == nil {
+		t.Fatal("old account survived switch")
+	}
+	if err := os.WriteFile(filepath.Join(home, "account.json"), []byte(appstore), 0600); err != nil {
+		t.Fatal(err)
+	}
 	env, _, err = readDumpAccountFor(cfg, "owA")
 	if err != nil || env["launch_buffer"] != "ABUF" {
 		t.Fatalf("openid lookup failed: %v %v", env, err)
@@ -153,8 +160,8 @@ func TestDumpAccountReadsBarePerAccountFile(t *testing.T) {
 		t.Fatalf("bare file not read: env=%v creds=%v", env, creds)
 	}
 	cfg := config.New(filepath.Join(t.TempDir(), "config.json"))
-	if _, _, err := readDumpAccountFor(cfg, "qbbrowser:owQB"); err != nil {
-		t.Fatalf("lookup by identity failed: %v", err)
+	if _, _, err := readDumpAccountFor(cfg, "qbbrowser:owQB"); err == nil {
+		t.Fatal("missing mirror must not select a remembered account")
 	}
 }
 

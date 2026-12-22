@@ -77,42 +77,17 @@ func readDumpAccount(cfg *config.Store) (map[string]any, map[string]any, error) 
 	return readDumpAccountFile(filepath.Join(dumpRemoteHome(), "account.json"))
 }
 
-func safeAccountFilename(accountID string) (string, bool) {
-	id := strings.TrimSpace(accountID)
-	if id == "" || strings.ContainsAny(id, `/\:*?"<>|`) || strings.Contains(id, "..") {
-		return "", false
-	}
-	return id + ".json", true
-}
-
+// An explicit identity is an assertion, never permission to bypass the
+// sidecar's current selection by loading a remembered copy.
 func readDumpAccountFor(cfg *config.Store, accountID string) (map[string]any, map[string]any, error) {
-	id := strings.TrimSpace(accountID)
-	if id == "" {
-		return readDumpAccount(cfg)
-	}
-	if env, creds, err := readDumpAccount(cfg); err == nil && accountMatchesID(id, env, creds) {
-		return env, creds, nil
-	}
-	// Per-account files are named by the sidecar (`provider-identity.json`), so
-	// the caller's key is matched against the contents instead of the file name.
-	dir := filepath.Join(dumpRemoteHome(), "accounts")
-	entries, err := os.ReadDir(dir)
+	env, creds, err := readDumpAccount(cfg)
 	if err != nil {
-		return nil, nil, errors.New("找不到该账号的授权文件，请重新登录")
+		return nil, nil, err
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
-			continue
-		}
-		env, creds, readErr := readDumpAccountFile(filepath.Join(dir, entry.Name()))
-		if readErr != nil {
-			continue
-		}
-		if accountMatchesID(id, env, creds) {
-			return env, creds, nil
-		}
+	if id := strings.TrimSpace(accountID); id != "" && !accountMatchesID(id, env, creds) {
+		return nil, nil, errors.New("requested account is not selected in wx-dump")
 	}
-	return nil, nil, errors.New("找不到该账号的授权文件，请重新登录")
+	return env, creds, nil
 }
 
 // accountMatchesID accepts every key a caller may hold: the channel identity
