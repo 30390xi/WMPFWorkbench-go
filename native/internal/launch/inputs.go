@@ -17,7 +17,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,20 +26,6 @@ import (
 	"wmpfworkbench/internal/account"
 	"wmpfworkbench/internal/app"
 )
-
-type refreshFlight struct {
-	done    chan struct{}
-	access  string
-	refresh string
-	err     error
-}
-
-type recentRefresh struct {
-	fromAccess string
-	access     string
-	refresh    string
-	at         time.Time
-}
 
 type cachedListing struct {
 	row Listing
@@ -60,9 +45,6 @@ type Client struct {
 	HTTP            *http.Client
 	Endpoint        string
 	PcmgrEndpoint   string
-	refreshMu       sync.Mutex
-	refreshInFlight map[string]*refreshFlight
-	recentRefreshes map[string]recentRefresh
 	listingMu       sync.Mutex
 	listingCache    map[string]cachedListing
 	listingInFlight map[string]*listingFlight
@@ -217,257 +199,6 @@ func (c *Client) post(ctx context.Context, session account.Session, path string,
 	return response, nil
 }
 
-func (c *Client) refreshAndApply(ctx context.Context, session *account.Session) error {
-	if session == nil {
-		return errors.New("账号会话为空")
-	}
-	if session.Pairs == nil {
-		session.Pairs = map[string]string{}
-	}
-	key := strings.TrimSpace(session.Pairs["openid"])
-	if key == "" {
-		key = "default"
-	}
-	oldAccess := session.SDKToken
-
-	c.refreshMu.Lock()
-	if c.refreshInFlight == nil {
-		c.refreshInFlight = map[string]*refreshFlight{}
-	}
-	if c.recentRefreshes == nil {
-		c.recentRefreshes = map[string]recentRefresh{}
-	}
-	// If another concurrent launch just rotated this exact expired access_token
-	// within the last 60s, reuse the rotated credentials instead of calling
-	// pcyyb_refresh_token again with the already-rotated refresh_token.
-	if rec, ok := c.recentRefreshes[key]; ok && oldAccess != "" && rec.fromAccess == oldAccess && time.Since(rec.at) < 60*time.Second {
-		c.refreshMu.Unlock()
-		applyRefreshedTokens(session, rec.access, rec.refresh)
-		return nil
-	}
-	if flight, ok := c.refreshInFlight[key]; ok {
-		c.refreshMu.Unlock()
-		select {
-		case <-flight.done:
-			if flight.err != nil {
-				return flight.err
-			}
-			applyRefreshedTokens(session, flight.access, flight.refresh)
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	flight := &refreshFlight{done: make(chan struct{})}
-	c.refreshInFlight[key] = flight
-	snapshot := *session
-	c.refreshMu.Unlock()
-
-	// Run the upstream refresh under a detached timeout so cancelling one
-	// waiter does not abort the shared refresh for peer launches.
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	access, refresh, err := c.refreshAccessToken(refreshCtx, snapshot)
-	cancel()
-	if err == nil {
-		if perr := account.PersistDumpTokensFor(snapshot.Pairs["openid"], access, refresh); perr != nil && !errors.Is(perr, os.ErrNotExist) {
-			err = perr
-		}
-	}
-
-	c.refreshMu.Lock()
-	flight.access = access
-	flight.refresh = refresh
-	flight.err = err
-	if err == nil {
-		c.recentRefreshes[key] = recentRefresh{
-			fromAccess: oldAccess,
-			access:     access,
-			refresh:    refresh,
-			at:         time.Now(),
-		}
-	}
-	delete(c.refreshInFlight, key)
-	close(flight.done)
-	c.refreshMu.Unlock()
-
-	if err != nil {
-		return err
-	}
-	applyRefreshedTokens(session, access, refresh)
-	return nil
-}
-
-func applyRefreshedTokens(session *account.Session, access, refresh string) {
-	if session.Pairs == nil {
-		session.Pairs = map[string]string{}
-	}
-	session.SDKToken = access
-	session.Pairs["accesstoken"] = access
-	session.Pairs["refreshtoken"] = refresh
-	session.Cookie = replaceCookieValue(session.Cookie, "accesstoken", access)
-	session.Cookie = replaceCookieValue(session.Cookie, "refreshtoken", refresh)
-}
-
-// refreshAccessToken renews an expired UAL access_token via the signed
-// /pc_yyb/pcyyb_refresh_token endpoint. It returns both rotated tokens; the
-// caller persists them so the next process does not have to refresh again.
-func (c *Client) refreshAccessToken(ctx context.Context, session account.Session) (string, string, error) {
-	openID := session.Pairs["openid"]
-	refresh := session.Pairs["refreshtoken"]
-	if refresh == "" {
-		return "", "", errors.New("PCSDK refresh token 缺失")
-	}
-	loginType := strings.ToUpper(strings.TrimSpace(session.Pairs["logintype"]))
-	if loginType == "" {
-		loginType = "WX"
-	}
-	payload := map[string]any{"userInfo": map[string]any{
-		"openId": openID, "refreshToken": refresh,
-		"accessToken": session.SDKToken, "loginType": loginType,
-	}}
-	var body bytes.Buffer
-	enc := json.NewEncoder(&body)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(payload); err != nil {
-		return "", "", errors.New("刷新请求编码失败")
-	}
-	raw := bytes.TrimSuffix(body.Bytes(), []byte{'\n'})
-	// App Store refreshes on pc_yyb; GameAssist credentials live on the syzslogin
-	// business (reference RefreshCredentials/refreshGameAssist).
-	path, business, key, checkPath := "/pc_yyb/pcyyb_refresh_token", "pc_yyb", "", "/pc_yyb/pcyyb_check_login"
-	if strings.TrimSpace(session.Pairs["provider"]) == "gameassist" {
-		path, business, key, checkPath = "/v3/syzs_refresh_token", "syzslogin", "syzslogin", "/v3/syzs_check_login"
-	}
-	access, nextRefresh, code, err := c.postRefresh(ctx, session, raw, path, business, key)
-	if err == nil && code == 0 {
-		return access, nextRefresh, nil
-	}
-	if code == -109 && checkPath != "" {
-		checkedAccess, checkedRefresh, checkedCode, checkErr := c.postRefresh(ctx, session, raw, checkPath, business, key)
-		if checkErr == nil && checkedCode == 0 {
-			return checkedAccess, checkedRefresh, nil
-		}
-		if err != nil {
-			return "", "", fmt.Errorf("%v; check login: %v", err, checkErr)
-		}
-		if checkErr != nil {
-			return "", "", checkErr
-		}
-	}
-	if err != nil {
-		return "", "", err
-	}
-	return "", "", fmt.Errorf("access_token 刷新被拒 (code=%d)", code)
-}
-
-// postRefresh performs one signed refresh/check-login request. The signature and
-// answer shape mirror protocol.requestCredentials: md5(body+timestamp+key+nonce),
-// snake_case or camelCase user info, code as number or numeric string.
-func (c *Client) postRefresh(ctx context.Context, session account.Session, raw []byte, path, business, key string) (string, string, int, error) {
-	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	nonceBig, err := rand.Int(rand.Reader, big.NewInt(10000))
-	if err != nil {
-		return "", "", 0, err
-	}
-	nonce := nonceBig.String()
-	var requestID [8]byte
-	if _, err := rand.Read(requestID[:]); err != nil {
-		return "", "", 0, err
-	}
-	hash := md5.Sum([]byte(string(raw) + ts + key + nonce))
-	req, err := http.NewRequestWithContext(ctx, "POST", c.Endpoint+path, bytes.NewReader(raw))
-	if err != nil {
-		return "", "", 0, err
-	}
-	headers := map[string]string{
-		"Content-Type": "application/json",
-		"User-Agent":   "Mozilla/5.0", "Origin": "https://pc.yyb.qq.com", "Referer": "https://pc.yyb.qq.com/",
-		"Ual-Access-Businessid": business, "Ual-Access-Timestamp": ts,
-		"Ual-Access-Nonce": nonce, "Ual-Access-Signature": hex.EncodeToString(hash[:]),
-		"Ual-Access-Requestid": hex.EncodeToString(requestID[:]),
-	}
-	if guid := session.Pairs["guid"]; guid != "" {
-		headers["Ual-Access-Guid"] = guid
-	}
-	if openID := session.Pairs["openid"]; openID != "" {
-		headers["Ual-Access-Openid"] = openID
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return "", "", 0, fmt.Errorf("刷新请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", 0, fmt.Errorf("刷新请求返回 HTTP %d", resp.StatusCode)
-	}
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if readErr != nil {
-		return "", "", 0, fmt.Errorf("读取刷新响应失败: %w", readErr)
-	}
-	var response map[string]any
-	if json.Unmarshal(data, &response) != nil || response == nil {
-		return "", "", 0, fmt.Errorf("刷新响应无效（HTTP %d）", resp.StatusCode)
-	}
-	code := responseCode(response)
-	if code != 0 {
-		msg := text(response["msg"])
-		if msg == "" {
-			msg = text(response["message"])
-		}
-		return "", "", code, fmt.Errorf("access_token 刷新被拒 (code=%d, msg=%s)", code, msg)
-	}
-	info := object(response["userInfo"])
-	if len(info) == 0 {
-		info = object(response["user_info"])
-	}
-	access := firstString(info, "accessToken", "access_token")
-	nextRefresh := firstString(info, "refreshToken", "refresh_token")
-	if access == "" {
-		for _, ck := range resp.Cookies() {
-			if strings.EqualFold(ck.Name, "accesstoken") && ck.Value != "" {
-				access = ck.Value
-			}
-		}
-	}
-	if access == "" && (firstString(info, "openId", "open_id") != "" ||
-		nextRefresh != "" || firstString(info, "expiresIn", "expires_in") != "") {
-		// syzs refresh/check-login answers may keep the tokens and only carry
-		// user info; the held access token stays valid in that case.
-		access = session.SDKToken
-	}
-	if access == "" {
-		return "", "", 0, fmt.Errorf("刷新响应未返回新 access_token (code=%d)", code)
-	}
-	if nextRefresh == "" {
-		nextRefresh = session.Pairs["refreshtoken"]
-	}
-	return access, nextRefresh, 0, nil
-}
-
-func responseCode(response map[string]any) int {
-	switch value := response["code"].(type) {
-	case float64:
-		return int(value)
-	case string:
-		n, _ := strconv.Atoi(strings.TrimSpace(value))
-		return n
-	default:
-		return integer(response["code"])
-	}
-}
-
-func firstString(info map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if value := strings.TrimSpace(text(info[key])); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 // mintBuffer mints a one-time login ticket with the reference protocol for the
 // account's channel: App Store on pc_yyb_auth (user_type 0), GameAssist on
 // /v3/syzs_get_wx_login_buffer_auth under syzslogin_auth (user_type 1).
@@ -503,32 +234,6 @@ func (c *Client) mintBuffer(ctx context.Context, session account.Session, access
 		}
 	}
 	return "", errors.New("刷新响应未返回 login_buffer")
-}
-
-// replaceCookieValue rewrites one name=value pair in a Cookie header,
-// percent-encoding the value the same way dumpsource.go builds it.
-func replaceCookieValue(cookie, name, value string) string {
-	parts := strings.Split(cookie, ";")
-	for i, part := range parts {
-		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
-		if len(kv) == 2 && strings.EqualFold(kv[0], name) {
-			parts[i] = kv[0] + "=" + url.PathEscape(value)
-			break
-		}
-	}
-	return strings.Join(parts, "; ")
-}
-
-// isTokenExpired recognizes the vendor's access_token-expired refusal so the
-// mint flow can refresh once and retry.
-func isTokenExpired(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "access_token expired") || strings.Contains(msg, "42001") ||
-		strings.Contains(msg, "40001") || strings.Contains(msg, "invalid credential") ||
-		strings.Contains(msg, "not latest")
 }
 
 func (c *Client) Mint(ctx context.Context, id, entry, dest string) (map[string]any, error) {
@@ -839,18 +544,7 @@ func (c *Client) mint(ctx context.Context, id, entry, dest string, freshTicket, 
 				}
 				buf, err = c.mintBuffer(ctx, session, session.SDKToken)
 				if err != nil {
-					// access_token expiry is the common case for a long-lived dump
-					// account; refresh once and retry, mirroring wxapkg-dump's login
-					// flow (which refreshes before minting the buffer).
-					if isTokenExpired(err) {
-						if rerr := c.refreshAndApply(ctx, &session); rerr != nil {
-							return nil, fmt.Errorf("access_token 已过期且刷新失败: %w", rerr)
-						}
-						buf, err = c.mintBuffer(ctx, session, session.SDKToken)
-					}
-					if err != nil {
-						return nil, err
-					}
+					return nil, err
 				}
 			}
 			ticket = buf
@@ -933,15 +627,7 @@ func (c *Client) MintLoginBuffer(ctx context.Context, dest string, fresh bool) e
 			}
 			buf, err = c.mintBuffer(ctx, session, session.SDKToken)
 			if err != nil {
-				if isTokenExpired(err) {
-					if rerr := c.refreshAndApply(ctx, &session); rerr != nil {
-						return fmt.Errorf("access_token 已过期且刷新失败: %w", rerr)
-					}
-					buf, err = c.mintBuffer(ctx, session, session.SDKToken)
-				}
-				if err != nil {
-					return err
-				}
+				return err
 			}
 		}
 		ticket = buf

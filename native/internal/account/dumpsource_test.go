@@ -2,7 +2,6 @@ package account
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,37 +31,6 @@ func TestDumpModeSessionFromFile(t *testing.T) {
 	}
 	if s.Pairs["device_key"] != "default" {
 		t.Fatalf("device_key must default to 'default' (buffer mint), got %q", s.Pairs["device_key"])
-	}
-}
-
-func TestPersistDumpTokens(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("WXAPKG_REMOTE_HOME", home)
-	raw := `{"schema":2,"account":{"openid":"owTEST","session":{"ual":{"access_token":"OLD","refresh_token":"OLDREF","cookies":[["accesstoken","OLD"],["refreshtoken","OLDREF"]]}}}}`
-	path := filepath.Join(home, "account.json")
-	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := PersistDumpTokens("NEWTOKEN", "NEWREFRESH"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatal(err)
-	}
-	accountObj := parsed["account"].(map[string]any)
-	session := accountObj["session"].(map[string]any)
-	ual := session["ual"].(map[string]any)
-	if ual["access_token"] != "NEWTOKEN" || ual["refresh_token"] != "NEWREFRESH" {
-		t.Fatalf("tokens not persisted: %#v", ual)
-	}
-	cookies := ual["cookies"].([]any)
-	if cookies[0].([]any)[1] != "NEWTOKEN" || cookies[1].([]any)[1] != "NEWREFRESH" {
-		t.Fatalf("cookies not updated: %#v", cookies)
 	}
 }
 
@@ -97,17 +65,6 @@ func TestAccountKeyAndSessionFor(t *testing.T) {
 	if _, err := client.SessionFor(context.Background(), "../account"); err == nil {
 		t.Fatalf("expected path traversal accountID to fail")
 	}
-	if err := PersistDumpTokensFor("owACC_B", "NEW_B", "NEW_REFB"); err != nil {
-		t.Fatalf("PersistDumpTokensFor: %v", err)
-	}
-	sB2, err := client.SessionFor(context.Background(), "owACC_B")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sB2.SDKToken != "NEW_B" || sB2.Pairs["refreshtoken"] != "NEW_REFB" {
-		t.Fatalf("owACC_B tokens not persisted: %+v", sB2)
-	}
-	// Active account A must remain untouched when persisting for B.
 	sA, err := client.Session(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -172,35 +129,6 @@ func TestDumpAccountForFindsTheSelectedChannel(t *testing.T) {
 	env, _, err = readDumpAccountFor(cfg, "owA")
 	if err != nil || env["launch_buffer"] != "ABUF" {
 		t.Fatalf("openid lookup failed: %v %v", env, err)
-	}
-}
-
-func TestPersistDumpTokensWritesChannelCredentials(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("WXAPKG_REMOTE_HOME", home)
-	raw := `{"schema":3,"account":{"provider":"appstore","identity":"appstore:owT","openid":"owT","session":{"launch_buffer":"BUF","credentials":{"access_token":"OLD","refresh_token":"OLDREF","cookies":[["accesstoken","OLD"]]}}}}`
-	path := filepath.Join(home, "account.json")
-	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := PersistDumpTokens("NEW", "NEWREF"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatal(err)
-	}
-	session := parsed["account"].(map[string]any)["session"].(map[string]any)
-	creds := session["credentials"].(map[string]any)
-	if creds["access_token"] != "NEW" || creds["refresh_token"] != "NEWREF" {
-		t.Fatalf("credentials not updated: %v", creds)
-	}
-	if _, ok := session["ual"]; ok {
-		t.Fatal("a legacy ual object must not be invented")
 	}
 }
 

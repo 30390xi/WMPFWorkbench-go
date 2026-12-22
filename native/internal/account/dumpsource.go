@@ -10,12 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"wmpfworkbench/internal/config"
 )
-
-var dumpTokensMu sync.Mutex
 
 // Dump account file: wxapkg-dump stores the full native iLink session
 // (credentials + login_buffer) in <remote-home>/account.json with schema=2.
@@ -324,127 +321,4 @@ func (c *Client) dumpSessionFor(ctx context.Context, accountID string) (Session,
 	return Session{Cookie: strings.Join(chunks, "; "), Pairs: pairs,
 		SDKToken: text(creds["accesstoken"]), SDKScope: text(creds["scope"]),
 		LoginBuffer: text(env["login_buffer"])}, nil
-}
-
-// PersistDumpTokens writes refreshed UAL credentials back to the active
-// sidecar account.json so the next process starts with the rotated tokens.
-func PersistDumpTokens(accessToken, refreshToken string) error {
-	return PersistDumpTokensFor("", accessToken, refreshToken)
-}
-
-// PersistDumpTokensFor writes refreshed UAL credentials back to the active
-// account.json (if openID is empty or matches) and any matching per-account
-// file under <remote-home>/accounts/<openID>.json.
-func PersistDumpTokensFor(openID, accessToken, refreshToken string) error {
-	dumpTokensMu.Lock()
-	defer dumpTokensMu.Unlock()
-	activePath := filepath.Join(RemoteHome(), "account.json")
-	activeErr := persistDumpTokensAt(activePath, openID, accessToken, refreshToken)
-	if id := strings.TrimSpace(openID); id != "" {
-		if name, ok := safeAccountFilename(id); ok {
-			accPath := filepath.Join(RemoteHome(), "accounts", name)
-			if _, statErr := os.Stat(accPath); statErr == nil {
-				if err := persistDumpTokensAt(accPath, id, accessToken, refreshToken); err != nil && activeErr == nil {
-					activeErr = err
-				}
-			}
-		}
-	}
-	return activeErr
-}
-
-func persistDumpTokensAt(path, expectedOpenID, accessToken, refreshToken string) error {
-	lockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	release, lockErr := config.AcquireLock(lockCtx, path+".lock")
-	cancel()
-	if lockErr == nil {
-		defer release()
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var root map[string]any
-	if err := json.Unmarshal(raw, &root); err != nil {
-		return err
-	}
-	acc, ok := root["account"].(map[string]any)
-	if !ok {
-		return errors.New("account.json 缺少 account 对象")
-	}
-	if expected := strings.TrimSpace(expectedOpenID); expected != "" {
-		if fileOpenID, _ := acc["openid"].(string); fileOpenID != "" && fileOpenID != expected {
-			return nil
-		}
-	}
-	session, ok := acc["session"].(map[string]any)
-	if !ok {
-		return errors.New("account.json 缺少 session 对象")
-	}
-	// New sidecars write `session.credentials`; only older files have `ual`.
-	target, ok := session["credentials"].(map[string]any)
-	if !ok || len(target) == 0 {
-		target, ok = session["ual"].(map[string]any)
-	}
-	if !ok {
-		return errors.New("account.json 缺少 credentials 对象")
-	}
-	target["access_token"] = accessToken
-	if refreshToken != "" {
-		target["refresh_token"] = refreshToken
-	}
-	target["expires_in"] = 7200
-	if _, ok := target["expires_at"]; ok {
-		target["expires_at"] = time.Now().Unix() + 7200
-	}
-	if cookies, ok := target["cookies"].([]any); ok {
-		for _, item := range cookies {
-			pair, ok := item.([]any)
-			if !ok || len(pair) != 2 {
-				continue
-			}
-			key, _ := pair[0].(string)
-			switch strings.ToLower(key) {
-			case "accesstoken":
-				pair[1] = accessToken
-			case "refreshtoken":
-				if refreshToken != "" {
-					pair[1] = refreshToken
-				}
-			}
-		}
-	}
-	data, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), "account.json.tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	var renameErr error
-	for i := 0; i < 5; i++ {
-		if renameErr = os.Rename(tmpName, path); renameErr == nil {
-			return nil
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	os.Remove(tmpName)
-	return renameErr
 }
