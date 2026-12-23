@@ -193,6 +193,22 @@ func (c *Client) Capabilities(ctx context.Context) (Capabilities, error) {
 	return out, err
 }
 
+// LaunchContext is the selected account context obtained from wx-dump.
+type LaunchContext struct {
+	Identity          string         `json:"identity"`
+	Provider          string         `json:"provider"`
+	SelectionRevision string         `json:"selectionRevision"`
+	ExpiresAt         int64          `json:"expiresAt"`
+	Account           map[string]any `json:"account"`
+}
+
+// LaunchContext obtains the selected account context from the service.
+func (c *Client) LaunchContext(ctx context.Context) (LaunchContext, error) {
+	var out LaunchContext
+	err := c.do(ctx, http.MethodGet, launchContextPath, nil, &out)
+	return out, err
+}
+
 // Status is the public account state returned by /api/ilink/status.
 type Status struct {
 	SelectionRevision string        `json:"selectionRevision"`
