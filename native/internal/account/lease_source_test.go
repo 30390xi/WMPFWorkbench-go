@@ -23,6 +23,10 @@ func (f *fakeLeaseSource) SelectedAccountKey(ctx context.Context) (string, error
 	return f.key, nil
 }
 
+func (f *fakeLeaseSource) SelectedAccountMeta(ctx context.Context) (string, string, error) {
+	return "appstore", f.key, nil
+}
+
 func TestSessionUsesLaunchLeaseInsteadOfAccountFile(t *testing.T) {
 	raw := map[string]any{
 		"nick_name": "Lease Account", "state": "online", "openid": "owLEASE",

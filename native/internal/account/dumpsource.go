@@ -263,7 +263,15 @@ func canonicalProvider(raw string) string {
 // as another account is rejected with -10. App Store accounts return "" so they
 // keep using the legacy default profile directory unchanged.
 func (c *Client) ProfileScope(ctx context.Context) string {
-	if c == nil || c.Config == nil {
+	if c == nil {
+		return ""
+	}
+	if c.Leases != nil {
+		if provider, identity, err := c.Leases.SelectedAccountMeta(ctx); err == nil {
+			return profileScopeFrom(provider, identity)
+		}
+	}
+	if c.Config == nil {
 		return ""
 	}
 	env, creds, err := readDumpAccount(c.Config)
@@ -289,6 +297,15 @@ func (c *Client) ProfileScope(ctx context.Context) string {
 	if identity == "" {
 		identity = strings.TrimSpace(text(creds["account_id"]))
 	}
+	return profileScopeFrom(provider, identity)
+}
+
+func profileScopeFrom(provider, identity string) string {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" || provider == "appstore" {
+		return ""
+	}
+	identity = strings.TrimSpace(identity)
 	if identity == "" {
 		return ""
 	}

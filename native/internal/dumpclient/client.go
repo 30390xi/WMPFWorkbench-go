@@ -273,6 +273,19 @@ func (c *Client) SelectedAccountKey(ctx context.Context) (string, error) {
 	return strings.TrimSpace(status.Account.Ref()), nil
 }
 
+// SelectedAccountMeta returns the selected account's provider and identity
+// from public status without consuming a launch lease.
+func (c *Client) SelectedAccountMeta(ctx context.Context) (string, string, error) {
+	status, err := c.Status(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if status.Account == nil {
+		return "", "", nil
+	}
+	return strings.TrimSpace(status.Account.Provider), strings.TrimSpace(status.Account.Ref()), nil
+}
+
 // Status is the public account state returned by /api/ilink/status.
 type Status struct {
 	SelectionRevision string        `json:"selectionRevision"`

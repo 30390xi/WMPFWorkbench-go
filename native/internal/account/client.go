@@ -15,6 +15,7 @@ import (
 type LeaseSource interface {
 	LeaseAccount(ctx context.Context) (map[string]any, string, error)
 	SelectedAccountKey(ctx context.Context) (string, error)
+	SelectedAccountMeta(ctx context.Context) (provider, identity string, err error)
 }
 
 type Client struct {
