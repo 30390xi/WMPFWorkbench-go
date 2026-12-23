@@ -491,6 +491,19 @@ func (c *Client) Ensure(ctx context.Context) error {
 	return c.startLocked(ctx)
 }
 
+func (c *Client) contractCompatible(ctx context.Context) (bool, error) {
+	caps, err := c.Capabilities(ctx)
+	if err != nil {
+		return false, fmt.Errorf("无法读取 wx-dump 能力声明：%w", err)
+	}
+	if caps.APIVersion != "v1" || caps.AccountOwner != "wx-dump" {
+		return false, fmt.Errorf("wx-dump API 不兼容：apiVersion=%q accountOwner=%q", caps.APIVersion, caps.AccountOwner)
+	}
+	if !caps.Capabilities.Accounts || !caps.Capabilities.Login || !caps.Capabilities.LoginCallback || !caps.Capabilities.Keepalive || !caps.Capabilities.AccountHealth || !caps.Capabilities.Export || !caps.Capabilities.Events {
+		return false, errors.New("wx-dump 缺少账号生命周期能力")
+	}
+	return true, nil
+}
 func (c *Client) keepAliveCompatible(ctx context.Context) (bool, error) {
 	supported, err := c.supportsKeepAlive(ctx)
 	if err != nil {
