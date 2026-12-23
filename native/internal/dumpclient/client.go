@@ -37,7 +37,9 @@ const (
 	healthPath        = "/api/health"
 	capabilitiesPath  = "/api/capabilities"
 	statusPath        = "/api/ilink/status"
-	launchContextPath = "/api/ilink/account/launch-context"
+	launchContextPath  = "/api/ilink/account/launch-context"
+	launchLeasePath    = "/api/ilink/account/launch-lease"
+	launchLeaseRedeem  = "/api/ilink/account/launch-lease/redeem"
 	keepAlivePath     = "/api/ilink/account/keepalive"
 	loginQRPath       = "/api/ilink/login/qr"
 	loginCheck        = "/api/ilink/login/check"
@@ -208,6 +210,67 @@ func (c *Client) LaunchContext(ctx context.Context) (LaunchContext, error) {
 	var out LaunchContext
 	err := c.do(ctx, http.MethodGet, launchContextPath, nil, &out)
 	return out, err
+}
+
+// LaunchLease is a short-lived, one-time launch ticket issued by wx-dump.
+// It is bound to the current selection revision and consumed on first redeem.
+type LaunchLease struct {
+	Lease             string `json:"lease"`
+	Identity          string `json:"identity"`
+	Provider          string `json:"provider"`
+	SelectionRevision string `json:"selectionRevision"`
+	ExpiresAt         int64  `json:"expiresAt"`
+}
+
+// RequestLaunchLease issues a one-time launch lease for the selected account.
+func (c *Client) RequestLaunchLease(ctx context.Context) (LaunchLease, error) {
+	var out LaunchLease
+	err := c.do(ctx, http.MethodGet, launchLeasePath, nil, &out)
+	return out, err
+}
+
+// RedeemLaunchLease consumes a launch lease and returns the launch context.
+func (c *Client) RedeemLaunchLease(ctx context.Context, token string) (LaunchContext, error) {
+	var out LaunchContext
+	err := c.do(ctx, http.MethodPost, launchLeaseRedeem, map[string]any{"token": token}, &out)
+	return out, err
+}
+
+// AcquireLaunchLease requests and redeems a one-time lease. Sidecars that
+// predate the lease endpoints fall back to the non-consuming launch-context
+// endpoint; no local account file is ever consulted here.
+func (c *Client) AcquireLaunchLease(ctx context.Context) (LaunchContext, error) {
+	lease, err := c.RequestLaunchLease(ctx)
+	if err != nil {
+		if legacy, legacyErr := c.LaunchContext(ctx); legacyErr == nil {
+			return legacy, nil
+		}
+		return LaunchContext{}, err
+	}
+	return c.RedeemLaunchLease(ctx, lease.Lease)
+}
+
+// LeaseAccount requests and redeems a lease for callers that need the selected
+// account snapshot and its selection revision together.
+func (c *Client) LeaseAccount(ctx context.Context) (map[string]any, string, error) {
+	context, err := c.AcquireLaunchLease(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return context.Account, context.SelectionRevision, nil
+}
+
+// SelectedAccountKey returns the selected account identity from public status
+// without consuming a launch lease. It is used for host-reuse comparisons.
+func (c *Client) SelectedAccountKey(ctx context.Context) (string, error) {
+	status, err := c.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if status.Account == nil {
+		return "", nil
+	}
+	return strings.TrimSpace(status.Account.Ref()), nil
 }
 
 // Status is the public account state returned by /api/ilink/status.

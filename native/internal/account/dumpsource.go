@@ -146,6 +146,27 @@ func readDumpAccountFile(path string) (map[string]any, map[string]any, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return dumpAccountMaps(f)
+}
+
+// dumpAccountMapsFromSnapshot converts an account snapshot returned by a
+// launch lease into the env/creds maps the launch code consumes.
+func dumpAccountMapsFromSnapshot(raw map[string]any) (map[string]any, map[string]any, error) {
+	if raw == nil {
+		return nil, nil, errors.New("授权账号未登录")
+	}
+	data, err := json.Marshal(map[string]any{"schema": 2, "account": raw})
+	if err != nil {
+		return nil, nil, errors.New("invalid wx-dump account record")
+	}
+	f, err := decodeDumpAccount(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return dumpAccountMaps(f)
+}
+
+func dumpAccountMaps(f dumpAccountFile) (map[string]any, map[string]any, error) {
 	u := f.credentials()
 	// The account key is channel-scoped; older files only carry the openid, and a
 	// PC Manager account may have no WeChat openid at all.
@@ -282,9 +303,25 @@ func (c *Client) ProfileScope(ctx context.Context) string {
 }
 
 func (c *Client) dumpSessionFor(ctx context.Context, accountID string) (Session, error) {
-	env, creds, err := readDumpAccountFor(c.Config, accountID)
-	if err != nil {
-		return Session{}, err
+	var env, creds map[string]any
+	var err error
+	if c != nil && c.Leases != nil {
+		raw, _, leaseErr := c.Leases.LeaseAccount(ctx)
+		if leaseErr != nil {
+			return Session{}, leaseErr
+		}
+		env, creds, err = dumpAccountMapsFromSnapshot(raw)
+		if err != nil {
+			return Session{}, err
+		}
+		if id := strings.TrimSpace(accountID); id != "" && !accountMatchesID(id, env, creds) {
+			return Session{}, errors.New("requested account is not selected in wx-dump")
+		}
+	} else {
+		env, creds, err = readDumpAccountFor(c.Config, accountID)
+		if err != nil {
+			return Session{}, err
+		}
 	}
 	pairs := map[string]string{}
 	for _, part := range strings.Split(text(creds["cookie"]), ";") {

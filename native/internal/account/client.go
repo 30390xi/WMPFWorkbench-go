@@ -9,8 +9,17 @@ import (
 	"wmpfworkbench/internal/config"
 )
 
+// LeaseSource obtains account context from the wx-dump service. LeaseAccount
+// requests and redeems a one-time launch lease; SelectedAccountKey reads the
+// selection identity from public status without consuming a lease.
+type LeaseSource interface {
+	LeaseAccount(ctx context.Context) (map[string]any, string, error)
+	SelectedAccountKey(ctx context.Context) (string, error)
+}
+
 type Client struct {
 	Config *config.Store
+	Leases LeaseSource
 }
 
 type Session struct {
@@ -49,6 +58,11 @@ func text(v any) string {
 func (c *Client) AccountKey(ctx context.Context) string {
 	if c == nil {
 		return ""
+	}
+	if c.Leases != nil {
+		if key, err := c.Leases.SelectedAccountKey(ctx); err == nil && strings.TrimSpace(key) != "" {
+			return strings.TrimSpace(key)
+		}
 	}
 	if env, creds, err := readDumpAccount(c.Config); err == nil {
 		if id := strings.TrimSpace(text(creds["openid"])); id != "" {

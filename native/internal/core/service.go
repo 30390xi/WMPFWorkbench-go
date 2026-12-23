@@ -1023,6 +1023,9 @@ func New(p app.Paths) *Service {
 		AutoStart:  true,
 		ManagedDir: filepath.Join(p.Data, "bin"),
 	})
+	// Launch and runtime account reads use one-time leases from wx-dump
+	// instead of parsing account.json; file inspection remains diagnostics only.
+	a.Leases = dump
 	launchClient := launch.New(a)
 	runtimeManager := hostruntime.New(p, cfg, a)
 	svc := &Service{Paths: p, Config: cfg, Account: a, Local: catalog.NewLocal(p), Online: catalog.NewOnline(a), Wechat: &wechat.Searcher{Exe: wechat.Locate(p.Data), Store: remoteHome}, Jobs: wxapkg.New(p, tool), Dump: dump, Exports: export.New(dump), Runtime: runtimeManager, RemoteHome: remoteHome, DumpWorkspace: workspace, twoHop: map[string]twoHopSession{}, breakpoints: newBreakpointTool(), fetch: newFetchTool(), network: newNetworkTool(), breakpointsMap: map[string]*BreakpointTool{}, fetches: map[string]*FetchTool{}, networks: map[string]*NetworkTool{}, automations: map[string]*SessionAutomation{}}

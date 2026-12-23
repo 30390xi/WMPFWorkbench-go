@@ -60,6 +60,31 @@ if (-not $WxapkgDumpExe -or -not (Test-Path -LiteralPath $WxapkgDumpExe)) {
 Copy-Item -LiteralPath $WxapkgDumpExe (Join-Path $bundleBin 'wxapkg-dump.exe') -Force
 Write-Output ("bundled wxapkg-dump.exe: {0}" -f $WxapkgDumpExe)
 
+# Record where the bundled sidecar came from so a release can be traced to a
+# wx-dump source commit, target triple, API version and exact binary hash.
+$dumpHash = (Get-FileHash -LiteralPath (Join-Path $bundleBin 'wxapkg-dump.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+$dumpCommit = ''
+$dumpDir = Split-Path -Parent $WxapkgDumpExe
+foreach ($candidate in @($dumpDir, (Split-Path -Parent $dumpDir), $root)) {
+    if ($dumpCommit) { break }
+    try {
+        $found = (& git -C $candidate rev-parse HEAD 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $found) {
+            $remote = (& git -C $candidate remote get-url origin 2>$null | Out-String).Trim().ToLowerInvariant()
+            if ($remote -eq '' -or $remote -match 'wx-dump') { $dumpCommit = $found }
+        }
+    } catch { }
+}
+$dumpProvenance = [pscustomobject]@{
+    component    = 'wx-dump'
+    sourceCommit = $dumpCommit
+    target       = 'x86_64-pc-windows-msvc'
+    apiVersion   = 'v1'
+    sha256       = $dumpHash
+    builtAt      = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+$dumpProvenance | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $trim 'wx-dump.manifest.json') -Encoding UTF8
+
 # Drop any stale helper binaries left in bundle/bin (e.g. legacy yyb-login-service.exe)
 # so //go:embed bin/* only ships the four helpers wired in bundle.Apply().
 $expectedHelpers = @('wmpf-observer.exe', 'wmpfhost_integrated.exe', 'wxapkg-offline.exe', 'wxapkg-dump.exe')
@@ -95,7 +120,7 @@ Copy-Item (Join-Path $root 'LICENSE') $trim -Force
 Copy-Item (Join-Path $root 'NOTICE') $trim -Force
 Copy-Item (Join-Path $root 'docs\THIRD_PARTY_NOTICES.md') $trim -Force
 
-$allowed = @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'wmpf-gui.exe')
+$allowed = @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'wmpf-gui.exe', 'wx-dump.manifest.json')
 $actual = @(Get-ChildItem -LiteralPath $trim -File | ForEach-Object { $_.Name } | Sort-Object)
 $unexpected = @($actual | Where-Object { $_ -notin $allowed })
 if ($unexpected.Count -gt 0) {
