@@ -35,6 +35,7 @@ var (
 const (
 	defaultBase   = "http://127.0.0.1:8788"
 	healthPath    = "/api/health"
+`tcapabilitiesPath = "/api/capabilities"
 	statusPath    = "/api/ilink/status"
 	keepAlivePath = "/api/ilink/account/keepalive"
 	loginQRPath   = "/api/ilink/login/qr"
@@ -167,6 +168,12 @@ func (c *Client) SearchScope(ctx context.Context) string {
 	return "selection:" + revision
 }
 
+// Capabilities reads the stable service capability contract.
+func (c *Client) Capabilities(ctx context.Context) (Capabilities, error) {
+	var out Capabilities
+	err := c.do(ctx, http.MethodGet, capabilitiesPath, nil, &out)
+	return out, err
+}
 // Status is the public account state returned by /api/ilink/status.
 type Status struct {
 	SelectionRevision string        `json:"selectionRevision"`
