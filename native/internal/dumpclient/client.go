@@ -107,6 +107,24 @@ type Envelope struct {
 	} `json:"error"`
 }
 
+// Capabilities describes the account service contract exposed by wx-dump.
+type Capabilities struct {
+	APIVersion   string `json:"apiVersion"`
+	AccountOwner string `json:"accountOwner"`
+	Capabilities struct {
+		Accounts      bool `json:"accounts"`
+		Login         bool `json:"login"`
+		LoginCallback bool `json:"loginCallback"`
+		Keepalive     bool `json:"keepalive"`
+		AccountHealth bool `json:"accountHealth"`
+		LaunchLease   bool `json:"launchLease"`
+		Search        bool `json:"search"`
+		Export        bool `json:"export"`
+		Events        bool `json:"events"`
+	} `json:"capabilities"`
+	Version string `json:"version"`
+}
+
 // AccountView is one account as reported by the sidecar's status/accounts API.
 //
 // Accounts are keyed by (provider, identity): the same WeChat account may be
