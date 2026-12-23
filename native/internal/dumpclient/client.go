@@ -33,18 +33,18 @@ var (
 )
 
 const (
-	defaultBase   = "http://127.0.0.1:8788"
-	healthPath    = "/api/health"
-`tcapabilitiesPath = "/api/capabilities"
-	statusPath    = "/api/ilink/status"
-	keepAlivePath = "/api/ilink/account/keepalive"
-	loginQRPath   = "/api/ilink/login/qr"
-	loginCheck    = "/api/ilink/login/check"
-	channelsPath  = "/api/ilink/channels"
-	accountsPath  = "/api/ilink/accounts"
-	selectPath    = "/api/ilink/account/select"
-	downloadPath  = "/api/ilink/download"
-	recentPath    = "/api/ilink/recent"
+	defaultBase      = "http://127.0.0.1:8788"
+	healthPath       = "/api/health"
+	capabilitiesPath = "/api/capabilities"
+	statusPath       = "/api/ilink/status"
+	keepAlivePath    = "/api/ilink/account/keepalive"
+	loginQRPath      = "/api/ilink/login/qr"
+	loginCheck       = "/api/ilink/login/check"
+	channelsPath     = "/api/ilink/channels"
+	accountsPath     = "/api/ilink/accounts"
+	selectPath       = "/api/ilink/account/select"
+	downloadPath     = "/api/ilink/download"
+	recentPath       = "/api/ilink/recent"
 	// exeName is the sidecar binary. It ships inside the release bundle
 	// (native/internal/bundle/bin) and is extracted next to the app at runtime,
 	// so its location is resolved relative to the executable, never hardcoded.
@@ -174,6 +174,7 @@ func (c *Client) Capabilities(ctx context.Context) (Capabilities, error) {
 	err := c.do(ctx, http.MethodGet, capabilitiesPath, nil, &out)
 	return out, err
 }
+
 // Status is the public account state returned by /api/ilink/status.
 type Status struct {
 	SelectionRevision string        `json:"selectionRevision"`
