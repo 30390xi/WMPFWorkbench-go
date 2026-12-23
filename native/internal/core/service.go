@@ -1028,7 +1028,7 @@ func New(p app.Paths) *Service {
 	a.Leases = dump
 	launchClient := launch.New(a)
 	runtimeManager := hostruntime.New(p, cfg, a)
-	svc := &Service{Paths: p, Config: cfg, Account: a, Local: catalog.NewLocal(p), Online: catalog.NewOnline(a), Wechat: &wechat.Searcher{Exe: wechat.Locate(p.Data), Store: remoteHome}, Jobs: wxapkg.New(p, tool), Dump: dump, Exports: export.New(dump), Runtime: runtimeManager, RemoteHome: remoteHome, DumpWorkspace: workspace, twoHop: map[string]twoHopSession{}, breakpoints: newBreakpointTool(), fetch: newFetchTool(), network: newNetworkTool(), breakpointsMap: map[string]*BreakpointTool{}, fetches: map[string]*FetchTool{}, networks: map[string]*NetworkTool{}, automations: map[string]*SessionAutomation{}}
+	svc := &Service{Paths: p, Config: cfg, Account: a, Local: catalog.NewLocal(p), Online: catalog.NewOnline(a), Wechat: &wechat.Searcher{Exe: wechat.Locate(p.Data), Store: remoteHome, ServiceURL: dump.BaseURL()}, Jobs: wxapkg.New(p, tool), Dump: dump, Exports: export.New(dump), Runtime: runtimeManager, RemoteHome: remoteHome, DumpWorkspace: workspace, twoHop: map[string]twoHopSession{}, breakpoints: newBreakpointTool(), fetch: newFetchTool(), network: newNetworkTool(), breakpointsMap: map[string]*BreakpointTool{}, fetches: map[string]*FetchTool{}, networks: map[string]*NetworkTool{}, automations: map[string]*SessionAutomation{}}
 	if store, err := netdb.Open(filepath.Join(p.Data, "desktop", "network.db")); err == nil {
 		svc.netDB = store
 		svc.maintStop = make(chan struct{})

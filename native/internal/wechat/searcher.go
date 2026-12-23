@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,8 +23,9 @@ import (
 
 // Searcher invokes the sidecar for one keyword at a time.
 type Searcher struct {
-	Exe   string
-	Store string
+	Exe        string
+	Store      string
+	ServiceURL string
 }
 
 // Locate finds wx-search.exe. Order: explicit env override, the executable's
@@ -88,6 +90,19 @@ func (s *Searcher) UnavailableReason() string {
 	if s == nil || s.Exe == "" || !fileExists(s.Exe) {
 		return "微信搜索不可用：本机未安装 wx-search.exe，该来源不存在"
 	}
+	if strings.TrimSpace(s.ServiceURL) != "" {
+		provider, err := serviceAccountProvider(s.ServiceURL)
+		if err != nil {
+			return "微信搜索不可用：账号服务不可用，请先启动授权服务并扫码登录"
+		}
+		switch provider {
+		case "":
+			return "微信搜索不可用：当前没有已选中的账号，请先使用电脑管家扫码登录"
+		case "gameassist", "game_assist", "qqbrowser", "qq":
+			return "微信搜索不可用：当前保存的是已隐藏渠道账号，请先使用电脑管家扫码登录"
+		}
+		return ""
+	}
 	if s.Store == "" {
 		return "微信搜索不可用：账号目录里没有 account.json，请先使用电脑管家扫码登录"
 	}
@@ -100,6 +115,38 @@ func (s *Searcher) UnavailableReason() string {
 		return "微信搜索不可用：当前保存的是已隐藏渠道账号，请先使用电脑管家扫码登录"
 	}
 	return ""
+}
+
+// serviceAccountProvider asks wx-dump for the selected account's channel
+// instead of reading account.json from disk.
+func serviceAccountProvider(baseURL string) (string, error) {
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	resp, err := client.Get(strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/api/ilink/status")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New("status request failed")
+	}
+	var envelope struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Account *struct {
+				Provider string `json:"provider"`
+			} `json:"account"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		return "", err
+	}
+	if !envelope.OK {
+		return "", errors.New("status rejected")
+	}
+	if envelope.Data.Account == nil {
+		return "", nil
+	}
+	return strings.ToLower(strings.TrimSpace(envelope.Data.Account.Provider)), nil
 }
 
 // storeAccountProvider reads the channel of the active account.json.
@@ -169,7 +216,11 @@ func (s *Searcher) Search(ctx context.Context, keyword string, limit int, appid 
 		args = append(args, "--appid", appid)
 	}
 	cmd := exec.CommandContext(runCtx, s.Exe, args...)
-	cmd.Env = append(os.Environ(), "WXAPKG_REMOTE_HOME="+s.Store)
+	env := append(os.Environ(), "WXAPKG_REMOTE_HOME="+s.Store)
+	if strings.TrimSpace(s.ServiceURL) != "" {
+		env = append(env, "WX_DUMP_URL="+strings.TrimRight(strings.TrimSpace(s.ServiceURL), "/"))
+	}
+	cmd.Env = env
 	hideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -166,6 +166,14 @@ func runMCPWithContext(ctx context.Context, root, transport string, port int, cf
 // second Service here used to make the GUI and MCP fight over the login port
 // (each Ensure could stop and restart the other's service mid-scan).
 func serveMCP(ctx context.Context, service *core.Service, transport string, port int) error {
+	// The tool schema advertises the wechat search source only when the
+	// sidecar is reachable, so bring it up before building the server instead
+	// of freezing the schema without that source on a cold start.
+	if service != nil {
+		ensureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = service.LoginEnsure(ensureCtx)
+		cancel()
+	}
 	server, err := mcpserver.New(service)
 	if err != nil {
 		return err
