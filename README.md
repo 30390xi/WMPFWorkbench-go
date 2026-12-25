@@ -42,8 +42,18 @@
 
 「微信」搜索来源依赖一个独立分发的外部程序，工作台**不内置、不自动下载**：
 
-1. 前往 [wx-search-dist](https://github.com/yiyihuohuo/wx-search-dist) 下载最新发行版。
-2. 解压得到 `wx-search.exe`，放到 `<安装目录>/data/bin/wx-search.exe`（也可用环境变量 `WMPF_WX_SEARCH` 指定路径）。
+1. 前往 [wx-search-dist](https://github.com/yiyihuohuo/wx-search-dist) 下载最新发行版，按平台选对应包：`wx-search-*-win-x64.zip` 或 `wx-search-*-linux-x64.zip`。
+2. 放置并授权：
+   - **Windows**：解压得到 `wx-search.exe`，放到 `<安装目录>/data/bin/wx-search.exe`。
+   - **Linux**：解压得到 `wx-search`（无扩展名），赋予执行权限并放到可执行文件同目录、`bin/` 或 `<dataDir>/bin`（默认 `~/.wmpf-lab/bin`），例如：
+
+     ```sh
+     chmod +x wx-search
+     mkdir -p ~/.wmpf-lab/bin
+     cp -f wx-search ~/.wmpf-lab/bin/wx-search
+     ```
+
+   - 两平台均可用环境变量 `WMPF_WX_SEARCH` 指定绝对路径；Linux 主程序还支持 `-wx-search <路径>` 参数显式指定。查找顺序为：`WMPF_WX_SEARCH` / `-wx-search` → 可执行文件所在目录及其 `bin/` → `<dataDir>/bin` → `<dataDir>/bin/versions/*` → `PATH`。
 3. 重启工作台。搜索来源出现「微信」，MCP 的 `search_mini_programs` 多出 `source=wechat` 且成为默认来源。
 4. 删除该文件并重启，微信来源会完全消失，不需要改任何配置。
 
