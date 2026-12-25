@@ -203,7 +203,7 @@ WMPF 是微信团队开发的"小程序容器"引擎，以微信命名，但作�
 
 ### 3. Linux 运行库安装（Linux x64，可选）
 
-Linux 版主程序（`linux/session`，发布包 `wmpf-gui-*-linux-x64.zip`）配套的运行时与 Windows 版同版本，但文件不同、不可混用，统一放在 [WMPF-Runtime](https://github.com/yiyihuohuo/WMPF-Runtime) 的 `linux/` 子目录（`linux/host/` 与 `linux/runtime/`，约 345 MB，全部通过 Git LFS 存储）。
+Linux 版主程序（`linux/session`，发布包 `wmpf-gui-*-linux-x64.zip`）配套的运行时与 Windows 版同版本，但文件不同、不可混用，统一放在 [WMPF-Runtime](https://github.com/yiyihuohuo/WMPF-Runtime) 的 `linux/` 子目录（`linux/host/` 与 `linux/runtime/`，约 345 MB；与 Windows 版一样，仅超过 100 MB 的 `linux/runtime/WeChatAppEx` 使用 Git LFS，其余均为普通 Git 文件）。
 
 安装步骤：
 
