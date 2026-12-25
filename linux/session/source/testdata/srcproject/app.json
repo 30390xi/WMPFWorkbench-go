@@ -1,0 +1,1 @@
+{"pages":["pages/index/index"],"subPackages":[{"root":"pkgA","pages":["order/detail"]}],"window":{"navigationBarTitleText":"源码"},"networkTimeout":{"request":10000}}

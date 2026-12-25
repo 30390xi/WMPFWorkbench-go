@@ -1,0 +1,1 @@
+define("__vd_version_info__");var t1=_mz(z,"view",["bindtap",8,"class",1],[],e,s,gg);var f7=_mz(z,"button",["open-type","getPhoneNumber","bindgetphonenumber",5],[],e,s,gg);

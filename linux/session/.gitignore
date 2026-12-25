@@ -1,0 +1,16 @@
+# Local executables, staged helpers and workbench profiles
+/wmpf-*
+/bundle/bin/*
+!/bundle/bin/.keep
+*.exe
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.bak
+*.env
+account.json
+accounts/
+credentials.json
+/yyb/internal/qr/testdata/*.bin
+/scan/testdata/site/nul.bin

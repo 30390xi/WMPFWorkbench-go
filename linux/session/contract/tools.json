@@ -1,0 +1,2558 @@
+[
+  {
+    "name": "search_mini_programs",
+    "description": "搜索微信小程序/小游戏，返回 appid 供详情或启动使用。\nsource: wechat(微信同源，默认，需 wx-search.exe) / yyb(应用宝) / offline(本机索引)。\n结果缓存 10 分钟；limit 1–100（微信上限 50）。\n⚠ 联网来源使用真实账号，勿连续或批量调用，可能触发风控限制账号。\n细节见 resource wmpf://reference/search。",
+    "inputSchema": {
+      "properties": {
+        "keyword": {
+          "title": "关键词",
+          "type": "string",
+          "description": "搜索关键词"
+        },
+        "limit": {
+          "type": "integer",
+          "title": "数量",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 100,
+          "description": "返回条数（1–100）。微信来源服务端固定最多 50 条，传更大值按 50 返回；离线索引最多 100。"
+        },
+        "source": {
+          "type": "string",
+          "title": "来源",
+          "default": "yyb",
+          "enum": [
+            "yyb",
+            "offline",
+            "wechat",
+            "online",
+            "local"
+          ],
+          "description": "yyb/online=应用宝；offline/local=本机索引；wechat=微信同源接口（需 wx-search.exe，缺失则报错不回退）"
+        },
+        "include_unlisted": {
+          "type": "boolean",
+          "default": false,
+          "description": "是否包含未收录小程序",
+          "title": "包含未收录"
+        }
+      },
+      "required": [
+        "keyword"
+      ],
+      "title": "参数",
+      "type": "object",
+      "examples": [
+        {
+          "keyword": "羊了个羊",
+          "source": "yyb",
+          "limit": 5
+        },
+        {
+          "keyword": "美团",
+          "source": "offline",
+          "limit": 5
+        },
+        {
+          "keyword": "记账",
+          "source": "wechat",
+          "limit": 5
+        }
+      ]
+    }
+  },
+  {
+    "name": "get_app_detail",
+    "description": "单个 appid 的本地全貌：包清单、应用宝上架状态、本地索引、明文材料计数与基础库。appid 可省略，省略时使用当前活动会话 active_appid。\n如果需要工程源码，优先用 decrypt_wxapkg；不要对已经本地存在的二跳目标重复 export。",
+    "inputSchema": {
+      "properties": {
+        "appid": {
+          "title": "AppID",
+          "type": "string",
+          "description": "目标 AppID"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "launch",
+    "description": "独立启动或二跳启动小程序。\n\nappid 必填。已收录 appid 可本地直接启动；未收录 appid 会自动走 two_hop，通过本地跳板小程序下载并打开目标。\n强烈建议传 wait_ready=true（默认 false 会立即返回 starting，CDP 尚未就绪）；就绪后已自动建立 CDP 连接并绑定当前 Agent 默认会话，无需手动再调 cdp_connect。restart_on_failure 可对可恢复失败自动重启一次。\n二跳目标完成后，用 runtime_status 或 package.resolve 查看 active_appid 和本地包来源。\n\nandroid_mode 与 GUI「搜索与打开」的「以安卓模式打开」勾选框是同一个持久开关：默认开启，小程序侧看到 platform=android（用于绕过手机端限制），关掉则恢复 windows。省略该参数时沿用已保存的选择。\n\n支持同账号多小程序并发启动：共享同一个已登录宿主（不重复登录、不互踢），每个会话分配独立调试端口（cdp_port）并支持按小程序独立控制窗口显隐（launch.hide_window 或 set_window_visibility）。",
+    "inputSchema": {
+      "properties": {
+        "appid": {
+          "title": "AppID",
+          "type": "string",
+          "description": "目标 AppID"
+        },
+        "path": {
+          "default": "",
+          "title": "路径",
+          "type": "string",
+          "description": "路径"
+        },
+        "seconds": {
+          "description": "会话时长，0 表示不限",
+          "title": "秒数",
+          "type": "integer"
+        },
+        "hide_window": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "隐藏窗口",
+          "description": "是否隐藏窗口"
+        },
+        "wait_ready": {
+          "description": "是否等待目标就绪",
+          "type": "boolean",
+          "default": false,
+          "title": "等待就绪"
+        },
+        "restart_on_bad_preload": {
+          "description": "失败后是否重启",
+          "type": "boolean",
+          "default": false,
+          "title": "坏预加载时重启"
+        },
+        "restart_on_failure": {
+          "description": "可恢复失败（如上游超时/host_reset/preload_only）时自动重启一次（默认 true）",
+          "type": "boolean",
+          "default": true,
+          "title": "失败时重启"
+        },
+        "force_two_hop": {
+          "type": "boolean",
+          "default": false,
+          "description": "强制使用二跳启动",
+          "title": "强制二跳"
+        },
+        "bridge_appid": {
+          "type": "string",
+          "description": "跳板小程序 AppID",
+          "title": "跳板 AppID"
+        },
+        "android_mode": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "以安卓模式打开",
+          "description": "与 GUI「搜索与打开」里的勾选框同一个开关：true 让小程序看到 platform=android（绕过手机端限制），false 保持 windows。省略时沿用已保存的配置；全新安装默认 true。传值会同时写回配置，后续不传也保持一致。"
+        },
+        "reuse_if_running": {
+          "type": "boolean",
+          "default": false,
+          "title": "复用已运行会话",
+          "description": "true 时，若该 appid 已在运行中则直接复用并返回现有 session_id（reused=true）且绑定当前 Agent 默认会话，而不报错"
+        },
+        "force_two_hop": {
+          "type": "boolean",
+          "default": false,
+          "title": "强制二跳",
+          "description": "true 时跳过应用宝详情校验，直接通过 bridge_appid 走二跳启动目标小程序"
+        }
+      },
+      "required": [
+        "appid"
+      ],
+      "title": "参数",
+      "type": "object",
+      "examples": [
+        {
+          "appid": "wx141bfb9b73c970a9",
+          "wait_ready": true,
+          "hide_window": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "close_runtime",
+    "description": "关闭指定自产宿主会话，等待观测器清理它创建的进程。支持传 keep_host_warm=true 仅关闭该小程序而保留已登录的共享宿主（后续启动直接热启，约 2.8s，空闲 5 分钟自动退出）；或传 all=true 一键彻底关闭全部运行会话与热保活宿主。",
+    "inputSchema": {
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "运行会话 ID（all=true 时可省略）"
+        },
+        "keep_host_warm": {
+          "title": "保持宿主热保活",
+          "type": "boolean",
+          "default": false,
+          "description": "true 时仅关闭本小程序窗口与 CDP 桥，保留已登录共享宿主 5 分钟供下一次 launch 秒级热启（约 2.8s）"
+        },
+        "all": {
+          "title": "关闭全部",
+          "type": "boolean",
+          "default": false,
+          "description": "true 时关闭全部运行中会话并回收所有热保活宿主（零进程残留）"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_window_visibility",
+    "description": "实时切换指定运行中小程序会话的窗口显示/隐藏状态，无需重启，不影响同一共享宿主上的其他并发小程序。\n\nhide=true 隐藏该小程序窗口，hide=false 恢复显示。省略 session_id 时作用于当前活动会话。",
+    "inputSchema": {
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        },
+        "hide": {
+          "title": "隐藏窗口",
+          "type": "boolean",
+          "description": "true 隐藏该小程序窗口，false 显示/恢复窗口"
+        }
+      },
+      "required": [
+        "hide"
+      ],
+      "title": "参数",
+      "type": "object",
+      "examples": [
+        {
+          "session_id": "dcab897ae2daa608",
+          "hide": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "jump_mini_program",
+    "description": "在已运行的小程序内发起跳转；native hook 在 native JSAPI 层改写目标 AppID，无需按钮/坐标/确认弹窗。target_appid 必填（wx+16 位小写十六进制），timeout_ms 默认 20000。跳转成功后 active_appid 切换，CDP 继续路由到新目标。需要先 launch(wait_ready=true)；多小程序并发时可传 session_id 指定源会话，省略时使用当前 Agent 绑定的默认会话。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "target_appid": {
+          "type": "string",
+          "title": "Target AppID",
+          "description": "目标小程序 AppID（wx+16 位小写十六进制）"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "default": 20000,
+          "title": "超时毫秒",
+          "description": "等待目标变为 active 的超时（1000-120000）"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "target_appid"
+      ]
+    }
+  },
+  {
+    "name": "platform.spoof",
+    "description": "切换 native 层的平台标识，让按「手机端/桌面端」分流的小程序在桌面调试时也能按手机环境运行。\n\nWMPF 的 wx.getSystemInfo、wx.getSystemInfoAsync 与渲染层 wx.getPlatform 都不计算平台值，而是复制同一份 .rdata 字面量 \"windows\"（flue.dll 5.10.7300.414 → flue+0xB1F15A6，7 字节）。本工具经 native hook（tools/native_platform_hook.js，随宿主浏览器进程加载）原地改写这 7 个字节，appservice 与渲染层因此同时生效；替换值必须同为 7 字节（setPlatform 调用点硬编码 len=7），故只接受 android。\n\n开关是持久文件开关 wmpf-mobile-platform.flag，hook 每 200ms 轮询并热应用/回滚，切换后无需重启小程序；hook 在写入前后各校验一次字面量，运行时不匹配则拒绝改写并上报错误。\n\n用法：\n- 开启：{\"value\":\"android\"}。\n- 关闭：{\"value\":\"off\"}（等价于 0 或 windows）。\n- 只读状态：{}（不修改开关）。\n\n验证：开启后取渲染层 iframe 的 wx.getPlatform() 应为 android；也可用 wxapi.list 查看 getSystemInfoAsync 的 bridge 结果里 platform 字段。\n返回：enabled=开关当前是否开启；platform=当前生效的平台值；flag/flag_path=开关文件内容与路径；changed=本次是否改写。\n\n该开关作用于全局原生标志，切换时会同步刷新所有已连接并发会话的 JS 包装。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "value": {
+          "type": "string",
+          "enum": [
+            "android",
+            "off",
+            "0",
+            "windows"
+          ],
+          "title": "平台取值",
+          "description": "android=伪装手机端；off/0/windows=恢复 windows。省略时只读状态，不修改开关。"
+        }
+      }
+    }
+  },
+  {
+    "name": "confirm_phone_dialog",
+    "description": "处理小程序手机号授权弹窗（wx.getPhoneNumber）。该弹窗由 Chromium 原生 Views 绘制，CDP 无法命中/点击；本工具通过 native hook 直接完成「确认/拒绝」或「自动允许」，无需识别界面或坐标。\n\n两种能力：\n1) 手动（action）：action=allow/deny 对当前正在显示的手机号授权弹窗执行确认或拒绝。不传 action 且不传 auto 时，默认等价于 action=allow（即裸调用=确认当前弹窗）。\n2) 自动开关（auto）：auto=true/false 显式设置持久「自动允许」开关。开启后手机号弹窗在渲染前即被截断并直接回调允许（零弹窗、零点击、无网络请求）。该参数为显式设置：不传它时不会修改开关状态。安装默认即为开启。\n\n典型用法：\n- 关闭自动允许、改手动点确认：{\"auto\": false}，随后 {\"action\": \"allow\"}。\n- 仅确认当前弹窗：{} 或 {\"action\": \"allow\"}。\n- 拒绝：{\"action\": \"deny\"}。\n\n前置：需先 launch（并由本工作台观测器随宿主进程加载 native hook），且目标小程序浏览器进程在运行。仅作用于手机号授权弹窗，不影响其他类型弹窗。\n返回：auto=当前开关是否开启；auto_changed=本次是否修改了开关；manual_dispatched=是否派发了手动动作；confirmed/result=是否观测到 native hook 完成动作。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny"
+          ],
+          "title": "手动动作",
+          "description": "对当前显示的手机号授权弹窗执行 allow(确认) 或 deny(拒绝)。不传且未传 auto 时默认 allow。"
+        },
+        "auto": {
+          "type": "boolean",
+          "title": "自动允许开关",
+          "description": "显式设置持久「自动允许」开关：true=开启(弹窗截断并直接允许)，false=关闭(弹窗正常显示，改用手动)。不传=不修改当前开关。"
+        },
+        "session_id": {
+          "type": "string",
+          "title": "会话 ID",
+          "description": "目标运行会话；省略时使用当前活动会话。"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "default": 5000,
+          "title": "等待确认毫秒",
+          "description": "等待 native hook 回执的超时（1000-60000）。"
+        }
+      }
+    }
+  },
+  {
+    "name": "login_status",
+    "description": "检查当前登录账号的公开状态（不返回 Cookie/令牌/票据）。若无在线账号，需提示用户在桌面 GUI「账号」页扫码登录（MCP 无法直接扫码）。",
+    "inputSchema": {
+      "properties": {},
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "cdp_local_targets",
+    "description": "默认发现自产会话调试桥；传入 HTTP base 则使用标准 Chromium 发现接口。\n\n    每个目标返回 id、type、webSocketDebuggerUrl、appid（当前实际渲染的小程序）、launched_appid（本次 launch 指定的）\n    与 jumped（是否发生了小程序间跳转）。当 jumped=true 时，appid 与 launched_appid 不同：\n    该小程序是通过当前小程序内的跳转打开的，可能并未在应用宝上架，但其调试通道同样可用\n    （webSocketDebuggerUrl 是同一个桥端口，CDP 会转发给当前活跃的小程序）。\n\n    切换/挂载非活动 target：cdp_send 调用 Target.attachToTarget {targetId, flatten:true} 取 sessionId，之后 cdp_send 传 cdp_session_id 即路由到该 target（浏览器侧可直接打开 /browser 端点让 DevTools 自带 target 选择器）。",
+    "inputSchema": {
+      "properties": {
+        "base": {
+          "default": "",
+          "title": "基地址",
+          "type": "string",
+          "description": "CDP 基础地址"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "cdp_connect",
+    "description": "连接 CDP 目标并缓存会话（幂等）。已连接且可用的桥直接复用，不重拨、不打断当前调试状态；带 session_id 时连接/复用该会话的桥，仅把它设为活动；不带 session_id 时连接 base，base 也省略则连接当前活动会话。要显式切换活动会话请用 cdp_select。target_substr 仅在 HTTP 发现地址时生效。",
+    "inputSchema": {
+      "properties": {
+        "target_substr": {
+          "default": "",
+          "title": "目标筛选",
+          "type": "string",
+          "description": "目标筛选字符串"
+        },
+        "base": {
+          "title": "基地址",
+          "type": "string",
+          "description": "CDP 基础地址；省略=当前活动会话；显式指定 session_id 时以 session_id 为准"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID；提供时连接/复用该会话的桥并设为活动（不重拨已连接的桥）",
+          "title": "会话 ID"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "cdp_select",
+    "description": "显式切换活动 CDP 会话：把后续 CDP 命令路由到指定 session_id 的桥。连接池里有可用连接就复用（reused=true），不关闭其他会话的桥；二跳会话按 cdp_port 重建 ws。若该会话调试桥已关闭则返回 ok=false，不会静默切到其他会话。与 cdp_connect 的区别：connect 只连接/复用，select 是明确的多会话切换操作。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "title": "会话 ID",
+          "description": "必填：要切换到的运行会话 ID（来自 runtime_status）"
+        }
+      },
+      "required": [
+        "session_id"
+      ]
+    }
+  },
+  {
+    "name": "cdp_evaluate",
+    "description": "在已连接目标求值，返回 CDP Runtime.evaluate 结果（默认 returnByValue=true）。\nexpression 需为单条 JS 表达式；多条语句请包成 IIFE。游戏/小程序的业务上下文在 iframe 里，先取 document.querySelectorAll(\"iframe\")[0].contentWindow 再访问 wx / GameGlobal。异步事件（console、Network）不随本工具返回，请用 cdp_events 读取。\nby_value=false 返回完整 CDP 结果（对象/函数带 objectId）；拿函数 objectId 后可配合 cdp_send 的 Debugger.setBreakpointOnFunctionCall 按函数下断点（本引擎脚本 url 多为空，按 URL 下断点常不可用）。",
+    "inputSchema": {
+      "properties": {
+        "expression": {
+          "title": "表达式",
+          "type": "string",
+          "description": "JavaScript 表达式"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多调试桥下的目标会话 ID；省略时使用当前活动会话"
+        },
+        "by_value": {
+          "type": "boolean",
+          "title": "按值返回",
+          "default": true,
+          "description": "默认 true 只回 value；false 时返回完整 CDP 结果（对象/函数可拿到 objectId）"
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "title": "参数",
+      "type": "object",
+      "examples": [
+        {
+          "expression": "location.href"
+        },
+        {
+          "expression": "document.title",
+          "by_value": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "cdp_send",
+    "description": "原生 CDP 透传；cdp_session_id 可把命令路由到 Target.attachToTarget 返回的 flat session。\nPage.getFrameTree 因引擎已确认缺陷被明确拒绝。\n断点/调试（均已在本引擎实测）：Debugger.enable / pause / resume / setBreakpointByUrl / setBreakpoint / stepOver / stepInto / stepOut。\n按位置下断点的正确姿势：先用 cdp_evaluate 执行带 `//# sourceURL=<name>.js` 的脚本，再 setBreakpointByUrl {urlRegex:\"<name>\\.js\", lineNumber:0, columnNumber:0}，执行同名脚本即命中（Debugger.paused 的 hitBreakpoints 非空）。本引擎内置脚本 url 多为空，直接对 page-frame.html 下 URL 断点不会命中；也可用 setBreakpoint {location:{scriptId,lineNumber,columnNumber}} 对已加载脚本按列下断点（需列在脚本范围内）。\n暂停后用 cdp_events 的 method_filter=[\"Debugger.paused\"] 读 callFrames/scopeChain，再用 Runtime.getProperties(objectId) 取变量；stepOver/stepInto/stepOut 每步都会产生 Debugger.resumed + Debugger.paused(reason:\"step\")。\n异步事件不随命令返回，请用 cdp_events 读取。Runtime 已由桥自动 enable；Network/Debugger 等其他域需先发送 *.enable。",
+    "inputSchema": {
+      "properties": {
+        "method": {
+          "title": "方法",
+          "type": "string",
+          "description": "CDP 方法名"
+        },
+        "params_json": {
+          "default": "{}",
+          "title": "参数 JSON",
+          "type": "string",
+          "description": "CDP 参数 JSON"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多调试桥下的目标会话 ID；省略时使用当前活动会话"
+        },
+        "cdp_session_id": {
+          "type": "string",
+          "title": "CDP 会话 ID",
+          "description": "可选：Target.attachToTarget 返回的 flat session id；省略时发给当前 target"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "参数",
+      "type": "object",
+      "examples": [
+        {
+          "method": "Network.enable",
+          "params_json": "{}"
+        },
+        {
+          "method": "Debugger.enable",
+          "params_json": "{}"
+        }
+      ]
+    }
+  },
+  {
+    "name": "cdp.breakpoint",
+    "description": "断点调试封装（本引擎实测可用）：set_by_name 按脚本名+行列下断点（自动处理 sourceURL 与转义，可传 source、condition、note）；set_by_script 按 scriptId+行列下断点；hit 返回暂停调用栈，并按断点累加 hit_counts（第几次命中）；step 步进；inspect 读作用域变量；evaluate 在暂停帧内求值（可调用函数、读闭包）；set_variable 修改暂停帧变量；snapshot/snapshots 读取暂停快照——hit 时自动把调用栈和前 3 帧局部变量存下来，resume 后仍可回看（CDP objectId 在继续执行后会失效，快照是唯一留存方式）；resume 恢复；remove 删除断点；pause_on_exceptions 异常断点；list 列出断点（含 note/condition/hit_count）。\n典型流程：set_by_name → hit（拿 snapshot_id）→ inspect/evaluate → set_variable → step → resume；事后用 snapshot 回看当时变量。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "action": {
+          "type": "string",
+          "title": "操作",
+          "enum": [
+            "set_by_name",
+            "set_by_script",
+            "hit",
+            "step",
+            "inspect",
+            "evaluate",
+            "set_variable",
+            "snapshot",
+            "snapshots",
+            "resume",
+            "remove",
+            "pause_on_exceptions",
+            "list"
+          ],
+          "description": "操作类型"
+        },
+        "name": {
+          "type": "string",
+          "title": "脚本名",
+          "description": "set_by_name 用：脚本名（字母数字_.-），对应 sourceURL"
+        },
+        "source": {
+          "type": "string",
+          "title": "脚本源码",
+          "description": "set_by_name 可选：要执行并命名的 JS 源码"
+        },
+        "script_id": {
+          "type": "string",
+          "title": "脚本 ID",
+          "description": "set_by_script 用：从 cdp_scripts 获取"
+        },
+        "line": {
+          "type": "integer",
+          "title": "行号",
+          "description": "断点行号，默认 0"
+        },
+        "column": {
+          "type": "integer",
+          "title": "列号",
+          "description": "断点列号，默认 0；解析失败时工具会给出可用范围提示"
+        },
+        "direction": {
+          "type": "string",
+          "title": "步进方向",
+          "enum": [
+            "over",
+            "into",
+            "out"
+          ],
+          "description": "step 用，默认 over"
+        },
+        "object_id": {
+          "type": "string",
+          "title": "对象 ID",
+          "description": "inspect 用；省略则读最近一次暂停的第一个 scope"
+        },
+        "wait_ms": {
+          "type": "integer",
+          "title": "等待毫秒",
+          "description": "hit 等待命中时长，默认 2000，范围 0..3000"
+        },
+        "breakpoint_id": {
+          "type": "string",
+          "title": "断点 ID",
+          "description": "remove 用：set_* 返回的 breakpoint_id，或 list 中的 id"
+        },
+        "frame": {
+          "type": "integer",
+          "title": "栈帧序号",
+          "description": "inspect 用：call_frames 的下标，默认 0（最内层帧）"
+        },
+        "condition": {
+          "type": "string",
+          "title": "条件表达式",
+          "description": "set_* 用：只有该表达式为真时才暂停（条件断点）"
+        },
+        "state": {
+          "type": "string",
+          "title": "异常暂停状态",
+          "enum": [
+            "none",
+            "caught",
+            "uncaught",
+            "all"
+          ],
+          "description": "pause_on_exceptions 用，默认 all；none 关闭"
+        },
+        "note": {
+          "type": "string",
+          "title": "备注",
+          "description": "set_* 用：给断点加说明，list 时可区分各断点的用途"
+        },
+        "expression": {
+          "type": "string",
+          "title": "表达式",
+          "description": "evaluate 用：在暂停栈帧的作用域里求值"
+        },
+        "scope_index": {
+          "type": "integer",
+          "title": "作用域序号",
+          "description": "set_variable 用：hit 返回的 scopes[].index（0 开始）"
+        },
+        "variable": {
+          "type": "string",
+          "title": "变量名",
+          "description": "set_variable 用：要修改的变量名"
+        },
+        "value": {
+          "type": "string",
+          "title": "新值",
+          "description": "set_variable 用：数字/布尔/JSON 会按类型写入，其余按字符串"
+        },
+        "snapshot_id": {
+          "type": "string",
+          "title": "快照 ID",
+          "description": "snapshot 用：hit 返回的 snapshot_id，省略则取最新"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "fetch",
+    "description": "请求拦截（CDP Fetch 域）。enable 只暂停匹配 patterns 的请求，不会全局卡住页面；每个被暂停的请求若在 auto_continue_ms（默认 40000）内没有被处理，会自动 continue 放行。list 查看当前挂起的请求；continue 放行（可改 url/method/post_data）；fail 直接失败；fulfill 返回伪造响应（status/headers/body）；disable 关闭并释放所有挂起请求。\n注意：微信 wx.request 默认 60s 超时，自动放行时间必须小于它；只拦截需要的 URL，避免影响首屏请求。拦截不落库，需要记录请配合 network 工具查询。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "action": {
+          "type": "string",
+          "title": "操作",
+          "enum": [
+            "enable",
+            "disable",
+            "list",
+            "continue",
+            "fail",
+            "fulfill"
+          ],
+          "description": "操作类型，默认 list"
+        },
+        "patterns": {
+          "type": "array",
+          "title": "拦截模式",
+          "items": {
+            "type": "string"
+          },
+          "description": "enable 用：urlPattern 列表，如 [\"*api/login*\"]；省略则拦截全部"
+        },
+        "auto_continue_ms": {
+          "type": "integer",
+          "title": "自动放行毫秒",
+          "description": "enable 用：超时自动 continue，默认 40000，范围 1000..120000"
+        },
+        "request_id": {
+          "type": "string",
+          "title": "请求 ID",
+          "description": "continue/fail/fulfill 用：from list"
+        },
+        "url": {
+          "type": "string",
+          "title": "改写 URL",
+          "description": "continue 用"
+        },
+        "method": {
+          "type": "string",
+          "title": "改写方法",
+          "description": "continue 用"
+        },
+        "post_data": {
+          "type": "string",
+          "title": "改写请求体",
+          "description": "continue 用"
+        },
+        "error_reason": {
+          "type": "string",
+          "title": "失败原因",
+          "description": "fail 用，默认 Failed"
+        },
+        "status": {
+          "type": "integer",
+          "title": "响应状态码",
+          "description": "fulfill 用，默认 200"
+        },
+        "headers": {
+          "type": "array",
+          "title": "响应头",
+          "items": {
+            "type": "object"
+          },
+          "description": "fulfill 用：[{name,value}]"
+        },
+        "body": {
+          "type": "string",
+          "title": "响应体",
+          "description": "fulfill 用"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "network",
+    "description": "CDP 网络抓包。action: list/summary/get/body/search/ws/diff/clear/delete。\nsummary 按 (method, host, path) 聚合去重业务接口并自动过滤静态资源与埋点噪声（极省 Token）；支持关闭会话后传 session_id/appid 离线查询历史库；type 过滤大小写不敏感。\n默认保留 7 天、最多 5 万条，每小时自动清理；clear 传 all=true 清空全部（搜索缓存不受影响）。\n触发 NetLog 细节见 resource wmpf://reference/netlog。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "action": {
+          "type": "string",
+          "title": "操作",
+          "enum": [
+            "list",
+            "summary",
+            "get",
+            "body",
+            "diff",
+            "ws",
+            "search",
+            "delete",
+            "clear",
+            "config"
+          ],
+          "description": "list 分页；summary 去重业务接口摘要（推荐）；get 详情；body 读包内容；diff 对比；ws 看 WebSocket 帧；search 搜索；delete/clear 删除；config 缓存策略"
+        },
+        "include_noise": {
+          "type": "boolean",
+          "default": false,
+          "title": "包含噪声请求",
+          "description": "summary 用：true 时不过滤图片/字体/统计埋点请求"
+        },
+        "url_regex": {
+          "type": "string",
+          "title": "URL 正则",
+          "description": "list 用"
+        },
+        "url_contains": {
+          "type": "string",
+          "title": "URL 包含",
+          "description": "list 用"
+        },
+        "method": {
+          "type": "string",
+          "title": "方法",
+          "description": "list 用，如 GET/POST"
+        },
+        "status_min": {
+          "type": "integer",
+          "title": "状态码下限",
+          "description": "list 用"
+        },
+        "type": {
+          "type": "string",
+          "title": "资源类型",
+          "description": "list 用，如 XHR/Fetch/Script"
+        },
+        "only_failed": {
+          "type": "boolean",
+          "title": "只看失败",
+          "description": "list 用"
+        },
+        "sort_by": {
+          "type": "string",
+          "title": "排序字段",
+          "enum": [
+            "time",
+            "size",
+            "status",
+            "duration",
+            "url"
+          ],
+          "description": "默认 time"
+        },
+        "order": {
+          "type": "string",
+          "title": "排序方向",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "description": "默认 asc"
+        },
+        "offset": {
+          "type": "integer",
+          "title": "字节偏移",
+          "description": "body 用：从第几个字节开始（二进制/文本通用）"
+        },
+        "limit": {
+          "type": "integer",
+          "title": "数量",
+          "description": "list 1..1000 默认 100；search 1..100 默认 20"
+        },
+        "request_id": {
+          "type": "string",
+          "title": "请求 ID",
+          "description": "get 用"
+        },
+        "include_body": {
+          "type": "boolean",
+          "title": "包含响应体",
+          "description": "get 用"
+        },
+        "include_post_data": {
+          "type": "boolean",
+          "title": "包含请求体",
+          "description": "get 用"
+        },
+        "pattern": {
+          "type": "string",
+          "title": "搜索内容",
+          "description": "search 用：支持 && 与 || 组合，! 或 NOT 取反，如 \"login && !error\"、\"a || b\"；regex=true 时每词是正则"
+        },
+        "regex": {
+          "type": "boolean",
+          "title": "正则匹配",
+          "description": "search 用"
+        },
+        "scope": {
+          "type": "string",
+          "title": "搜索范围",
+          "enum": [
+            "url",
+            "request",
+            "response",
+            "all"
+          ],
+          "description": "search 用，默认 url"
+        },
+        "appid": {
+          "type": "string",
+          "title": "小程序 AppID",
+          "description": "按小程序过滤，省略则用当前运行的小程序"
+        },
+        "session_id": {
+          "type": "string",
+          "title": "会话 ID",
+          "description": "按一次启动的会话过滤，省略则用当前会话"
+        },
+        "side": {
+          "type": "string",
+          "title": "包侧",
+          "enum": [
+            "request",
+            "response"
+          ],
+          "description": "body 用：读取请求包还是响应包，默认 response"
+        },
+        "length": {
+          "type": "integer",
+          "title": "字节长度",
+          "description": "body 用：读取多少字节，默认 4096，最大 1MB"
+        },
+        "lines": {
+          "type": "array",
+          "title": "行范围",
+          "items": {
+            "type": "integer"
+          },
+          "description": "body 用：[起始行, 结束行]，1 起，闭区间，仅文本"
+        },
+        "pretty": {
+          "type": "boolean",
+          "title": "格式化 JSON",
+          "description": "body 用：按 pretty 输出再分行，便于压缩 JSON 的分段读取"
+        },
+        "since_ms": {
+          "title": "since_ms",
+          "type": "integer",
+          "description": "list 用：起始时间戳（毫秒），过滤更早的记录"
+        },
+        "until_ms": {
+          "title": "until_ms",
+          "type": "integer",
+          "description": "list 用：结束时间戳（毫秒）"
+        },
+        "header_contains": {
+          "title": "header_contains",
+          "type": "string",
+          "description": "list 用：请求头包含该文本，如 \"authorization\""
+        },
+        "intercepted": {
+          "title": "intercepted",
+          "type": "boolean",
+          "description": "list 用：只看被 fetch 拦截过的请求"
+        },
+        "request_id_a": {
+          "title": "request_id_a",
+          "type": "string",
+          "description": "diff 用：对比的第一条 request_id"
+        },
+        "request_id_b": {
+          "title": "request_id_b",
+          "type": "string",
+          "description": "diff 用：对比的第二条 request_id"
+        },
+        "cache_body": {
+          "title": "cache_body",
+          "type": "boolean",
+          "description": "config 用：是否自动缓存响应体，默认 true"
+        },
+        "cache_max_bytes": {
+          "title": "cache_max_bytes",
+          "type": "integer",
+          "description": "config 用：自动缓存的最大字节数，默认 16MB（超过 64KB 自动落盘到本地 bodies/ 文件，数据库只记路径）"
+        },
+        "cache_types": {
+          "title": "cache_types",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "config 用：只缓存这些 content-type 子串，空表示全部"
+        },
+        "body_kind": {
+          "title": "载荷类型",
+          "type": "string",
+          "enum": [
+            "text",
+            "binary"
+          ],
+          "description": "list 用：按请求/响应载荷类型筛选（text 或 binary）"
+        },
+        "external_only": {
+          "title": "仅落盘大载荷",
+          "type": "boolean",
+          "description": "list 用：true 时只返回超过 64KB 并已外置存到本地文件的记录"
+        },
+        "min_size": {
+          "title": "最小字节数",
+          "type": "integer",
+          "description": "list 用：按载荷大小（body_size/bytes）下限筛选"
+        },
+        "head_bytes": {
+          "title": "头部预览字节",
+          "type": "integer",
+          "description": "get/body/ws 用：超长载荷首尾预览时头部显示的字节数（最大 64KB）"
+        },
+        "tail_bytes": {
+          "title": "尾部预览字节",
+          "type": "integer",
+          "description": "get/body/ws 用：超长载荷首尾预览时尾部显示的字节数（最大 64KB）"
+        },
+        "include_payload": {
+          "type": "boolean",
+          "title": "含帧内容",
+          "description": "ws 用：是否返回帧内容（超过阈值自动展示首尾预览并给本地文件路径）"
+        },
+        "all": {
+          "type": "boolean",
+          "title": "清空全部",
+          "description": "clear 用：true 时清空全部抓包与 WebSocket 帧（搜索结果缓存保留）。需显式传，避免误删"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "console.list",
+    "description": "结构化读取小程序运行时的 console 输出（Runtime.consoleAPICalled）。返回 level、拼好的 text、带类型的 args、调用栈。用 level 只看某一级别（error 包含 assert）；用 next_cursor 续读增量。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "since": {
+          "type": "string",
+          "title": "游标",
+          "description": "省略则从最早保留事件读；传上次 next_cursor 续读"
+        },
+        "limit": {
+          "type": "integer",
+          "title": "数量",
+          "description": "1..200，默认 100"
+        },
+        "wait_ms": {
+          "type": "integer",
+          "title": "等待毫秒",
+          "description": "0..3000，默认 0 立即返回"
+        },
+        "level": {
+          "type": "string",
+          "title": "级别",
+          "enum": [
+            "error",
+            "warn",
+            "log",
+            "info",
+            "debug",
+            "assert",
+            "all"
+          ],
+          "description": "只返回该级别；error 包含 assert，省略返回全部"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "console.eval",
+    "description": "在页面上下文执行表达式，返回 console 风格的文本渲染与原始类型信息（含 objectId）。适合快速看一个值，不必自己解析 Runtime.evaluate 的返回。\n\n注意：小程序业务对象（wx、__wxConfig、getCurrentPages）位于 iframe[name=appContext] 内而非顶层 window，建议先取 document.querySelector('iframe[name=appContext]')?.contentWindow。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "expression": {
+          "type": "string",
+          "title": "表达式",
+          "description": "要执行的 JS 表达式"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "expression"
+      ]
+    }
+  },
+  {
+    "name": "cdp_events",
+    "description": "增量读取 CDP 事件，不消费缓存。method_filter 为方法名或域前缀列表，例如 [\"Network.*\"] 或 [\"Debugger.paused\"]（断点命中/步进后读 callFrames/scopeChain）。\nsince 省略从最早保留事件读；\"now\" 立即返回当前游标，之后传 next_cursor 续读。游标绑定本次连接，重连失效；更换过滤条件需从适当的旧游标重读。\nlimit=1..200，wait_ms=0..3000，max_bytes=2048..40000 限制完整 JSON 响应。gap/missed_events 表示缓存淘汰缺口，truncated 表示事件被裁剪。\nRuntime 已由桥在 setup 时自动 enable；Network/Debugger 等其他域仍需先 cdp_send 显式 enable。只返回目标实际发出的事件。",
+    "inputSchema": {
+      "properties": {
+        "method_filter": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "方法过滤",
+          "description": "只读取指定方法的事件"
+        },
+        "limit": {
+          "default": 50,
+          "title": "数量",
+          "type": "integer",
+          "description": "返回数量上限"
+        },
+        "since": {
+          "default": "",
+          "title": "游标",
+          "type": "string",
+          "description": "事件游标"
+        },
+        "wait_ms": {
+          "default": 0,
+          "title": "等待毫秒",
+          "type": "integer",
+          "description": "最长等待毫秒"
+        },
+        "max_bytes": {
+          "default": 32000,
+          "title": "最大字节",
+          "type": "integer",
+          "description": "最大读取字节"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "cdp_scripts",
+    "description": "脚本清单，或按 script_id / url 分页读取源码。桥在 setup 时已自动启用 Runtime/Debugger，无需手动 cdp_send Debugger.enable。\n\n    当前引擎已放行 Debugger.scriptParsed：清单返回全部脚本（servicewechat 业务脚本与运行时内置脚本），count>0；按 url 或 script_id 均可查。读取按 offset / max_bytes（1–40000）分页，返回 total_bytes / truncated / next_offset；单个脚本可能数百 KB 到数 MB，需按页拼接。离线还原工程目录用 decrypt_wxapkg。",
+    "inputSchema": {
+      "properties": {
+        "script_id": {
+          "default": "",
+          "title": "脚本 ID",
+          "type": "string",
+          "description": "脚本 ID"
+        },
+        "url": {
+          "default": "",
+          "title": "URL",
+          "type": "string",
+          "description": "脚本 URL"
+        },
+        "offset": {
+          "default": 0,
+          "title": "偏移",
+          "type": "integer",
+          "description": "读取偏移"
+        },
+        "max_bytes": {
+          "default": 12000,
+          "title": "最大字节",
+          "type": "integer",
+          "description": "最大读取字节"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        }
+      },
+      "title": "参数",
+      "type": "object",
+      "examples": [
+        {
+          "max_bytes": 12000
+        },
+        {
+          "script_id": "3",
+          "offset": 0,
+          "max_bytes": 40000
+        }
+      ]
+    }
+  },
+  {
+    "name": "extract_api_surface",
+    "description": "静态接口/云函数面（candidate 级；confirmed 需 netlog 或 Network 域运行期证据）。\n\n    运行期证据可用 cdp_events 读取 Network.* / Runtime.consoleAPICalled 等事件取得，\n    需先用 cdp_send 显式启用对应域。\n    输出体量受 MCP 响应上限（50000 字符）约束：request_urls 按命中次数取 limit 条\n    （offset 翻页取后续），wx_api_urls / cloud_functions 上限 min(limit, 80)；\n    各节同时返回 *_total 真实总量，存在截断时一眼可见。\n    ",
+    "inputSchema": {
+      "properties": {
+        "appid": {
+          "title": "AppID",
+          "type": "string",
+          "description": "目标 AppID"
+        },
+        "limit": {
+          "default": 100,
+          "title": "数量",
+          "type": "integer",
+          "description": "返回数量上限"
+        },
+        "offset": {
+          "default": 0,
+          "title": "偏移",
+          "type": "integer",
+          "description": "读取偏移"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        },
+        "include_page_map": {
+          "type": "boolean",
+          "default": false,
+          "title": "附带静态页面图谱",
+          "description": "true 时从已还原源码（L1/L2）提取 route -> handlers/open-type -> APIs 静态图谱（page_map）"
+        }
+      },
+      "required": [
+        "appid"
+      ],
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "decrypt_wxapkg",
+    "description": "离线解密本机 V1MMWX 小程序包并还原工程目录。\n\n异步任务：start 立即返回 task_id，status 轮询，list 查看，cancel 终止。\nappid 可省略：省略时使用当前活动会话的 active_appid；二跳打开的未收录小程序已经下载到 runtime-profile，可直接用本工具解密，不需要先 export。\nsource=auto（默认）扫描本机运行态包；source=runtime_profile 仅使用运行态包。version 省略取最新版本。\n仅处理本地包副本，不接触运行中的微信/应用宝进程。",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "default": "start",
+          "enum": [
+            "start",
+            "status",
+            "list",
+            "cancel"
+          ],
+          "title": "动作",
+          "type": "string",
+          "description": "操作类型"
+        },
+        "task_id": {
+          "default": "",
+          "title": "任务 ID",
+          "type": "string",
+          "description": "任务 ID"
+        },
+        "appid": {
+          "default": "",
+          "title": "AppID",
+          "type": "string",
+          "description": "目标 AppID"
+        },
+        "out_dir": {
+          "default": "",
+          "title": "输出目录",
+          "type": "string",
+          "description": "输出目录"
+        },
+        "version": {
+          "default": "",
+          "title": "版本",
+          "type": "string",
+          "description": "版本号"
+        },
+        "restore": {
+          "default": true,
+          "title": "还原工程",
+          "type": "boolean",
+          "description": "是否还原工程目录"
+        },
+        "pretty": {
+          "default": false,
+          "title": "格式化",
+          "type": "boolean",
+          "description": "是否格式化脚本"
+        },
+        "timeout": {
+          "default": 300,
+          "title": "超时秒数",
+          "type": "integer",
+          "description": "超时秒数"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "runtime_profile"
+          ],
+          "default": "auto",
+          "description": "数据来源",
+          "title": "来源"
+        },
+        "wait": {
+          "type": "boolean",
+          "default": false,
+          "title": "等待完成",
+          "description": "action=start 时传 true 可在单次调用内同步等待解密完成并直接返回产物目录（通常 4-6 秒，免轮询）"
+        },
+        "wait_timeout_sec": {
+          "type": "integer",
+          "default": 30,
+          "title": "等待超时秒数",
+          "description": "wait=true 时的最大等待秒数（1-90）"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "index",
+    "description": "管理本机索引：统计、浏览、重建或列出已索引应用的包。在线搜索使用 search_mini_programs。",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "default": "stats",
+          "enum": [
+            "stats",
+            "browse",
+            "rebuild",
+            "packages"
+          ],
+          "title": "动作",
+          "type": "string",
+          "description": "操作类型"
+        },
+        "limit": {
+          "default": 50,
+          "title": "数量",
+          "type": "integer",
+          "description": "返回数量上限"
+        },
+        "offset": {
+          "default": 0,
+          "title": "偏移",
+          "type": "integer",
+          "description": "读取偏移"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        },
+        "appid": {
+          "type": "string",
+          "description": "目标 AppID",
+          "title": "AppID"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "runtime_status",
+    "description": "当前 MCP 创建的会话及登录/启动/调试状态；可选附带运行时诊断和进程快照。",
+    "inputSchema": {
+      "properties": {
+        "include_processes": {
+          "default": false,
+          "title": "包含进程快照",
+          "type": "boolean",
+          "description": "返回会话相关进程列表；native 进程清单尚未接入，通常为空数组并带 diagnostics_note"
+        },
+        "include_diagnostics": {
+          "type": "boolean",
+          "default": false,
+          "description": "显示跳板小程序等诊断字段。"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "netlog",
+    "description": "查找已有 NetLog，或对指定文件同时生成摘要和接口清单；采集说明见 wmpf://reference/netlog。\n\n    analyze 的 path 不存在时返回 ok=false + reason，不抛异常。\n    ",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "default": "discover",
+          "enum": [
+            "discover",
+            "analyze"
+          ],
+          "title": "动作",
+          "type": "string",
+          "description": "操作类型"
+        },
+        "path": {
+          "default": "",
+          "title": "路径",
+          "type": "string",
+          "description": "路径"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        },
+        "appid": {
+          "type": "string",
+          "description": "目标 AppID",
+          "title": "AppID"
+        }
+      },
+      "title": "参数",
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_mini_program",
+    "description": "提交一个任意小程序包导出任务（异步，立即返回 task_id，不会阻塞 agent）。appid 与 username 二选一必填；version_type: 0 正式(默认)、1 体验、2 开发、999 预览；version 为空取最新；提交后用 export_status 查询进度与最终结果。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "appid": {
+          "type": "string",
+          "default": "",
+          "title": "AppID",
+          "description": "目标 AppID"
+        },
+        "username": {
+          "type": "string",
+          "default": "",
+          "title": "用户名",
+          "description": "小程序用户名"
+        },
+        "out_dir": {
+          "type": "string",
+          "default": "",
+          "title": "输出目录",
+          "description": "输出目录"
+        },
+        "version_type": {
+          "type": "integer",
+          "default": 0,
+          "enum": [
+            0,
+            1,
+            2,
+            999
+          ],
+          "title": "版本类型",
+          "description": "版本类型"
+        },
+        "version": {
+          "type": "string",
+          "default": "",
+          "title": "版本",
+          "description": "版本号"
+        },
+        "all_packages": {
+          "type": "boolean",
+          "default": false,
+          "title": "全部包",
+          "description": "是否导出全部分包"
+        },
+        "concurrency": {
+          "type": "integer",
+          "default": 3,
+          "title": "并发数",
+          "description": "并发下载分包数（默认 3，范围 1-8）"
+        },
+        "unpack": {
+          "type": "boolean",
+          "default": true,
+          "title": "解包",
+          "description": "是否解包"
+        },
+        "beautify": {
+          "type": "boolean",
+          "default": false,
+          "title": "美化",
+          "description": "是否美化"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "运行会话 ID",
+          "title": "会话 ID"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "runtime_profile",
+            "appstore"
+          ],
+          "default": "auto",
+          "description": "数据来源",
+          "title": "来源"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "appid"
+          ]
+        },
+        {
+          "required": [
+            "username"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "export_status",
+    "description": "查询小程序包导出任务的进度与结果。\naction=status：带 task_id 查单个任务；留空查最近一个任务。\n任务 state 为 queued/running/done/failed/cancelled，phase 描述当前阶段，elapsed_ms 为耗时；done 时 result 含 out_dir/unpacked_dir/packages。\naction=list 列出最近任务，action=cancel 取消任务。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "action": {
+          "type": "string",
+          "default": "status",
+          "enum": [
+            "status",
+            "list",
+            "cancel"
+          ],
+          "title": "动作",
+          "description": "操作类型"
+        },
+        "task_id": {
+          "type": "string",
+          "default": "",
+          "title": "任务 ID",
+          "description": "任务 ID"
+        },
+        "limit": {
+          "type": "integer",
+          "default": 10,
+          "title": "数量",
+          "description": "返回数量上限"
+        }
+      }
+    }
+  },
+  {
+    "name": "cloud_capture.install",
+    "description": "安装 wx.cloud.callFunction 运行期捕获 Hook；默认会自动安装，通常不需要手动调用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "cloud_capture.list",
+    "description": "列出当前会话已捕获的云函数调用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "cloud_capture.replay",
+    "description": "使用显式参数重放一次云函数调用；name（云函数名）必填，data 为参数对象。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "云函数名称（对应已捕获记录）",
+          "title": "名称"
+        },
+        "data": {
+          "type": "object",
+          "description": "参数对象",
+          "default": "{}",
+          "title": "参数对象"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "userscript.add",
+    "description": "新增持久 Userscript；目标 setup 后按 AppID 自动注入。name 与 source 必填，match 为 AppID 数组，runAt 默认 document_start。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "名称",
+          "title": "名称"
+        },
+        "source": {
+          "type": "string",
+          "description": "JavaScript 源码文本",
+          "title": "来源"
+        },
+        "match": {
+          "type": "array",
+          "description": "AppID 匹配列表",
+          "default": "[]",
+          "items": {
+            "type": "string"
+          },
+          "title": "AppID 匹配列表"
+        },
+        "runAt": {
+          "type": "string",
+          "description": "运行时机",
+          "default": "document_start",
+          "enum": [
+            "document_start",
+            "document_end",
+            "document_idle"
+          ],
+          "title": "运行时机"
+        },
+        "injectInto": {
+          "type": "string",
+          "description": "注入目标",
+          "default": "page",
+          "title": "注入目标"
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ]
+    }
+  },
+  {
+    "name": "userscript.list",
+    "description": "列出已保存的 Userscript。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "userscript.get",
+    "description": "读取指定 Userscript 的元数据与源码文本，用于查看或编辑；id 必填。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "脚本或规则标识",
+          "title": "标识"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "userscript.update",
+    "description": "就地修改已保存的 Userscript；id 与 source 必填，name/match/runAt 省略时保留原值，脚本 id、注入目标与启用状态不变。改完需调用 userscript.reload 才会重新注入到已运行的目标。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "脚本或规则标识",
+          "title": "标识"
+        },
+        "name": {
+          "type": "string",
+          "description": "名称；省略保留原值",
+          "title": "名称"
+        },
+        "source": {
+          "type": "string",
+          "description": "JavaScript 源码文本",
+          "title": "来源"
+        },
+        "match": {
+          "type": "array",
+          "description": "AppID 匹配列表；省略保留原值",
+          "items": {
+            "type": "string"
+          },
+          "title": "AppID 匹配列表"
+        },
+        "runAt": {
+          "type": "string",
+          "description": "运行时机；省略保留原值",
+          "enum": [
+            "document_start",
+            "document_end",
+            "document_idle"
+          ],
+          "title": "运行时机"
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ]
+    }
+  },
+  {
+    "name": "userscript.remove",
+    "description": "删除指定 Userscript；id 必填。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "脚本或规则标识",
+          "title": "标识"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "userscript.enable",
+    "description": "启用指定 Userscript；id 必填。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "脚本或规则标识",
+          "title": "标识"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "userscript.disable",
+    "description": "停用指定 Userscript；id 必填。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "脚本或规则标识",
+          "title": "标识"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "userscript.reload",
+    "description": "重新安装所有启用脚本到当前目标。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "wxapi.capture",
+    "description": "设置 wx API 捕获分类；默认全部开启，单纯查询状态可不传参数。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "boolean",
+          "description": "不传表示保持当前状态；传入布尔值立即修改",
+          "title": "捕获 wx.request"
+        },
+        "storage": {
+          "type": "boolean",
+          "description": "不传表示保持当前状态；传入布尔值立即修改",
+          "title": "捕获 storage"
+        },
+        "bridge": {
+          "type": "boolean",
+          "description": "不传表示保持当前状态；传入布尔值立即修改",
+          "title": "捕获 native bridge"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "wxapi.list",
+    "description": "列出已捕获的 wx API 调用。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "description": "分类过滤",
+          "default": "",
+          "enum": [
+            "",
+            "request",
+            "storage",
+            "bridge"
+          ],
+          "title": "分类"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "wxapi.replay",
+    "description": "重放一次 wx API 调用；api 必填（如 wx.request），data 为参数对象，name 仅用于定位捕获记录。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "api": {
+          "type": "string",
+          "description": "API 名称",
+          "title": "API 名称"
+        },
+        "name": {
+          "type": "string",
+          "description": "API 名称（对应已捕获记录）",
+          "default": "",
+          "title": "名称"
+        },
+        "data": {
+          "type": "object",
+          "description": "参数对象",
+          "default": "{}",
+          "title": "参数对象"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "api"
+      ],
+      "examples": [
+        {
+          "api": "wx.request",
+          "data": {
+            "url": "https://example.com/a",
+            "method": "GET"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "route.list",
+    "description": "从 __wxConfig 读取当前小程序的路由清单和分类。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "route.navigate",
+    "description": "使用 reLaunch → switchTab → redirectTo → navigateTo 安全回退链导航；path 必填，method 可指定导航方式。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "路径",
+          "title": "路径"
+        },
+        "method": {
+          "type": "string",
+          "description": "导航方式：reLaunch/switchTab/redirectTo/navigateTo；省略时按安全回退链选择",
+          "default": "",
+          "title": "方法"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  {
+    "name": "route.guard",
+    "description": "开启或关闭小程序跳转守卫。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "是否启用",
+          "default": "false",
+          "title": "是否启用"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "scan.rules",
+    "description": "敏感扫描规则管理；action 必填（默认 list）：list 列出；add 需 pattern（name/severity 可选），返回 rule.id；update/remove 用 id 或 name 定位（二选一，建议用 add 返回的 id），update 可改 name/pattern/severity/enabled；失败 ok=false + reason。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "操作类型",
+          "default": "list",
+          "enum": [
+            "list",
+            "add",
+            "update",
+            "remove"
+          ],
+          "title": "动作"
+        },
+        "name": {
+          "type": "string",
+          "description": "规则名称（add 时必填；update/remove 时与 id 二选一用于定位）",
+          "default": "",
+          "title": "名称"
+        },
+        "pattern": {
+          "type": "string",
+          "description": "正则表达式（仅 add/update 使用）",
+          "default": "",
+          "title": "正则"
+        },
+        "severity": {
+          "type": "string",
+          "description": "严重度（仅 add/update 使用，默认 info）",
+          "default": "info",
+          "title": "严重度"
+        },
+        "id": {
+          "type": "string",
+          "description": "规则 id（add 返回；与 name 二选一）",
+          "default": "",
+          "title": "标识"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "是否启用",
+          "description": "是否启用（仅 update 使用）"
+        }
+      }
+    }
+  },
+  {
+    "name": "scan.run",
+    "description": "扫描当前打开小程序的已还原源码；path 可省略，默认使用当前目标。若源码尚未还原，会先自动提交解密任务并返回 action=decrypt_started，完成后再扫描。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "路径",
+          "title": "路径"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "scan.report",
+    "description": "返回最近生成的 HTML 扫描报告路径。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "package.resolve",
+    "description": "解析本地包元数据；省略 appid 时使用当前活动会话。二跳未收录目标也会在 runtime-profile 中。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "appid": {
+          "type": "string",
+          "description": "目标 AppID",
+          "title": "AppID"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      }
+    }
+  },
+  {
+    "name": "wxapi.delete",
+    "description": "删除已捕获的 wx API 记录，支持批量。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "要删除的记录 ID 列表"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    }
+  },
+  {
+    "name": "cloud_capture.delete",
+    "description": "删除已捕获的云函数调用记录，支持批量。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "要删除的记录 ID 列表"
+        },
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前活动会话"
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    }
+  },
+  {
+    "name": "applet.inspect",
+    "description": "分层观察当前小程序运行态：自动识别渲染类型（webview/webview-h5/skyline/canvas）与前端框架（native/uni-app/taro），返回页面栈、活跃页状态摘要、弹窗记录与异常计数。\n\ndepth=light（默认，极省 Token）仅返状态与页面栈；depth=ui 扫描栈顶活跃渲染帧（穿透 Shadow DOM 与 <web-view> H5）返回视口内可交互元素 @eN/@hN 列表；depth=full 附带裁剪后的完整 page.data 与 Storage。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前 Agent 绑定的默认会话"
+        },
+        "depth": {
+          "type": "string",
+          "enum": [
+            "light",
+            "ui",
+            "full"
+          ],
+          "default": "light",
+          "description": "观察深度：light（默认，状态摘要）| ui（含可交互元素 @eN）| full（含完整裁剪 data 与 Storage）"
+        },
+        "max_elements": {
+          "type": "integer",
+          "default": 60,
+          "description": "depth=ui/full 时最多返回的交互元素数量（1-150）"
+        },
+        "include_storage": {
+          "type": "boolean",
+          "default": false,
+          "description": "是否返回本地 Storage 键与摘要"
+        },
+        "include_hidden_elements": {
+          "type": "boolean",
+          "default": false,
+          "description": "是否包含不可见/视口外元素（默认 false 过滤噪声）"
+        }
+      }
+    }
+  },
+  {
+    "name": "applet.act",
+    "description": "双轨执行小程序交互与控制动作，并自动返回降噪后的「因果证据包（causal_trace：路由变化、data_diff、本次新触发的业务请求/wxapi/云函数、弹窗文案、console 报错）」。\n\n支持动作：\n• 渲染层主轨道（通吃 native/uni-app/taro/自定义组件/open-type）：tap、input、scroll、tap_xy（全窗口坐标点击，可命中 flue.dll 原生标题栏/返回键/弹窗及 WebView/Canvas）、swipe（全窗口拖拽/滑动）\n• 逻辑层与门槛轨道：navigate、back、set_data、invoke_handler、set_dialog_policy（按会话隔离）、mock_location（按会话隔离）、clear_storage、wait",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前 Agent 绑定的默认会话"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "tap",
+            "input",
+            "scroll",
+            "tap_xy",
+            "swipe",
+            "navigate",
+            "back",
+            "set_data",
+            "invoke_handler",
+            "set_dialog_policy",
+            "mock_location",
+            "clear_storage",
+            "wait"
+          ],
+          "description": "动作类型"
+        },
+        "ref": {
+          "type": "string",
+          "description": "tap/input：来自 applet.inspect(depth=ui) 的元素引用（如 @e1、@h1）"
+        },
+        "text": {
+          "type": "string",
+          "description": "tap/input：按可见文本或 placeholder 匹配元素（默认精确优先，未精确命中时回退包含匹配）"
+        },
+        "match_mode": {
+          "type": "string",
+          "enum": [
+            "contains",
+            "exact"
+          ],
+          "default": "contains",
+          "description": "tap/input 按 text 匹配策略：contains（默认，精确优先再子串）或 exact（仅精确匹配）"
+        },
+        "selector": {
+          "type": "string",
+          "description": "tap/input：按 CSS 选择器匹配（穿透 Shadow DOM）"
+        },
+        "index": {
+          "type": "integer",
+          "default": 0,
+          "description": "按 text/selector 命中多个元素时的索引"
+        },
+        "value": {
+          "type": "string",
+          "description": "input：要输入的文本"
+        },
+        "clear": {
+          "type": "boolean",
+          "default": true,
+          "description": "input：输入前是否清空原值"
+        },
+        "submit": {
+          "type": "boolean",
+          "default": false,
+          "description": "input：输入后是否发送 Enter 确认"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "down",
+            "up",
+            "left",
+            "right"
+          ],
+          "default": "down",
+          "description": "scroll：滚动方向"
+        },
+        "distance": {
+          "type": "integer",
+          "default": 420,
+          "description": "scroll：滚动像素距离"
+        },
+        "to_text": {
+          "type": "string",
+          "description": "scroll：滚动直到包含该文本的元素进入视口"
+        },
+        "container_ref": {
+          "type": "string",
+          "description": "scroll：指定滚动物容器引用（如 wx-scroll-view）"
+        },
+        "x": {
+          "type": "number",
+          "description": "tap_xy：目标 X 坐标（window 模式下与 applet.screenshot 1:1 像素对齐；viewport_ratio 为 0..1 比例）"
+        },
+        "y": {
+          "type": "number",
+          "description": "tap_xy：目标 Y 坐标"
+        },
+        "from_x": {
+          "type": "number",
+          "description": "swipe：起点 X"
+        },
+        "from_y": {
+          "type": "number",
+          "description": "swipe：起点 Y"
+        },
+        "to_x": {
+          "type": "number",
+          "description": "swipe：终点 X"
+        },
+        "to_y": {
+          "type": "number",
+          "description": "swipe：终点 Y"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "default": 260,
+          "description": "swipe：滑动时长（毫秒）"
+        },
+        "coord_space": {
+          "type": "string",
+          "enum": [
+            "window",
+            "viewport_ratio",
+            "webview"
+          ],
+          "default": "window",
+          "description": "tap_xy/swipe 坐标系：window（默认，完整原生窗口像素）| viewport_ratio（0..1 相对窗口比例）| webview（纯 WebView CDP 坐标）"
+        },
+        "input_mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "message",
+            "os",
+            "cdp"
+          ],
+          "default": "auto",
+          "description": "tap_xy 注入方式：auto/message（默认，PostMessage 后台点击，不移动系统光标、不抢焦点，隐藏窗口可用）| cdp（纯 WebView CDP 注入，不碰系统鼠标）| os（SendInput 硬件级点击，会抢占物理鼠标，默认禁用；仅当设置 WMPF_ALLOW_OS_INPUT=1 且目标窗口在最顶层时可用）"
+        },
+        "require_stable": {
+          "type": "boolean",
+          "default": false,
+          "title": "要求几何稳定",
+          "description": "仅 coord_space=window 生效：为 true 时先校验活动 page-frame 是否覆盖整个渲染区（页面过渡中/分屏布局会偏移），不满足则返回 code=window_unstable 且不点击；为 false 时照常点击并在结果里带 geometry/geometry_warning"
+        },
+        "path": {
+          "type": "string",
+          "description": "navigate：小程序路由路径"
+        },
+        "method": {
+          "type": "string",
+          "description": "navigate：可选指定导航方法"
+        },
+        "delta": {
+          "type": "integer",
+          "default": 1,
+          "description": "back：返回页面层数"
+        },
+        "data": {
+          "type": "object",
+          "description": "set_data：要写入栈顶页面或组件的键值对象"
+        },
+        "handler": {
+          "type": "string",
+          "description": "invoke_handler：要调用的页面或组件方法名"
+        },
+        "component_selector": {
+          "type": "string",
+          "description": "set_data/invoke_handler：可选自定义组件选择器"
+        },
+        "event": {
+          "type": "object",
+          "description": "invoke_handler：可选自定义事件对象"
+        },
+        "modal": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "confirm",
+            "cancel"
+          ],
+          "description": "set_dialog_policy：wx.showModal 策略"
+        },
+        "action_sheet": {
+          "type": "string",
+          "description": "set_dialog_policy：wx.showActionSheet 策略（observe | cancel | index:N）"
+        },
+        "authorize": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "allow",
+            "deny"
+          ],
+          "description": "set_dialog_policy：wx.authorize 策略"
+        },
+        "privacy": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "allow",
+            "deny"
+          ],
+          "description": "set_dialog_policy：隐私授权弹窗策略"
+        },
+        "navigate_mini_program": {
+          "type": "string",
+          "enum": [
+            "observe",
+            "cancel"
+          ],
+          "description": "set_dialog_policy：跨小程序跳转确认框策略（observe 仅记录到 causal_trace.dialogs；cancel 直接拦截防广告/导流跳出确认框挡屏）"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "mock_location：是否启用虚拟定位"
+        },
+        "latitude": {
+          "type": "number",
+          "description": "mock_location：纬度"
+        },
+        "longitude": {
+          "type": "number",
+          "description": "mock_location：经度"
+        },
+        "accuracy": {
+          "type": "number",
+          "default": 30,
+          "description": "mock_location：定位精度（米）"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "clear_storage：要清除的键列表（省略则清空全部）"
+        },
+        "wait_for": {
+          "type": "object",
+          "description": "动作后等待条件：{ idle_ms, timeout_ms, route_change, url_contains, text_appear, text_disappear }",
+          "properties": {
+            "idle_ms": {
+              "type": "integer"
+            },
+            "timeout_ms": {
+              "type": "integer"
+            },
+            "route_change": {
+              "type": "boolean"
+            },
+            "url_contains": {
+              "type": "string"
+            },
+            "text_appear": {
+              "type": "string"
+            },
+            "text_disappear": {
+              "type": "string"
+            }
+          }
+        },
+        "include_noise": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 时 causal_trace 不过滤图片/字体/统计埋点请求"
+        },
+        "after": {
+          "type": "string",
+          "enum": [
+            "none",
+            "light",
+            "ui",
+            "full",
+            "screenshot"
+          ],
+          "default": "none",
+          "description": "动作完成后顺带返回下一步状态（after_inspect 或 after_screenshot），可将 act->inspect 两轮压成一轮"
+        },
+        "grid": {
+          "type": "boolean",
+          "default": false,
+          "description": "配合 after=screenshot 使用：在截图上叠加 100px 窗口坐标标尺网格"
+        }
+      }
+    }
+  },
+  {
+    "name": "applet.batch",
+    "description": "单次调用原子执行多步 applet.act 动作流水线（最多 20 步，如 设弹窗策略 -> 输入 -> 点击 -> 滚动 -> 跳转），自动汇总全程路由变化、去重业务请求与弹窗，并在末尾附带最新页面观察/截图，大幅减少 Agent 往返轮次与 Token 消耗。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：目标会话 ID；省略时使用当前 Agent 绑定的默认会话"
+        },
+        "steps": {
+          "type": "array",
+          "description": "按顺序执行的动作列表（每项参数与 applet.act 完全一致，如 {action:\"input\", ref:\"@e3\", value:\"...\"}）",
+          "items": {
+            "type": "object"
+          }
+        },
+        "stop_on_error": {
+          "type": "boolean",
+          "default": true,
+          "description": "任一步骤返回 ok=false 时是否立即中止后续步骤"
+        },
+        "after": {
+          "type": "string",
+          "enum": [
+            "none",
+            "light",
+            "ui",
+            "full",
+            "screenshot"
+          ],
+          "default": "light",
+          "description": "批处理结束后的附带状态：light（默认）| ui | full | screenshot | none"
+        },
+        "grid": {
+          "type": "boolean",
+          "default": false,
+          "description": "配合 after=screenshot 使用：叠加 100px 坐标标尺网格"
+        },
+        "include_noise": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 时汇总请求不过滤静态/埋点噪声"
+        }
+      }
+    }
+  },
+  {
+    "name": "applet.recon",
+    "description": "一键冷启侦察快照：单次调用同步返回当前运行态 + UI 可交互控件 + 能力矩阵 + L0/L1/L2 源码就绪度 + 静态 page_map（若已解包）+ 已捕获的去重业务 API 端点汇总（替代 5 次串行查询）。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：目标会话 ID；省略时使用当前 Agent 绑定的默认会话"
+        },
+        "include_ui": {
+          "type": "boolean",
+          "default": true,
+          "description": "true（默认）同时扫描 @eN 交互元素；false 仅轻量状态"
+        },
+        "include_page_map": {
+          "type": "boolean",
+          "default": true,
+          "description": "若本地已有解包源码，同时附带静态 page_map 路由与组件绑定摘要"
+        },
+        "max_elements": {
+          "type": "integer",
+          "default": 60,
+          "description": "UI 元素上限"
+        },
+        "max_endpoints": {
+          "type": "integer",
+          "default": 40,
+          "description": "去重业务 API 端点上限"
+        },
+        "include_noise": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 时 API 汇总不过滤静态/埋点噪声"
+        }
+      }
+    }
+  },
+  {
+    "name": "applet.screenshot",
+    "description": "截取小程序完整窗口画面（含 flue.dll 渲染的原生标题栏、返回键、胶囊、原生弹窗、WebView/Canvas/Skyline），隐藏/cloaked 窗口同样支持无闪烁截取；返回 content_rect（内容区包围盒）与非黑屏量化校验（non_blank / luma_std）。\n\nmode=window（默认）截取完整原生 HWND 窗口，坐标与 applet.act(tap_xy, coord_space=window) 1:1 对齐；建议视觉点击时传 grid=true（叠加 100px 坐标标尺）或 annotate=true（叠加 @eN 红框与编号标签）。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前 Agent 绑定的默认会话"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "window",
+            "cdp"
+          ],
+          "default": "window",
+          "description": "截屏模式：window（默认，完整原生窗口）| cdp（仅 WebView）"
+        },
+        "annotate": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 时在图上叠加最近一次 @eN 交互元素红框与编号标签（Set-of-Mark）"
+        },
+        "grid": {
+          "type": "boolean",
+          "default": false,
+          "description": "true 时在缩放前按原始窗口坐标系叠加 100px 标尺网格，读图上的刻度数字即可直接 1:1 传给 tap_xy(coord_space=window)，无需再乘除 scale"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png"
+          ],
+          "default": "jpeg",
+          "description": "图片格式"
+        },
+        "quality": {
+          "type": "integer",
+          "default": 80,
+          "description": "JPEG 质量（30-95）"
+        },
+        "max_width": {
+          "type": "integer",
+          "default": 960,
+          "description": "最大输出宽度（等比缩放），同时返回原窗口宽高与 scale"
+        },
+        "return_base64": {
+          "type": "boolean",
+          "default": false,
+          "description": "体积 <=35KB 时内联返回 base64；默认落盘返回 path"
+        }
+      }
+    }
+  },
+  {
+    "name": "applet.trace",
+    "description": "查看、导出或清空当前小程序会话的自动化操作因果轨迹（记录每步动作、路由变化、触发的 request_ids 与弹窗），便于问题复现与审计报告整理。",
+    "inputSchema": {
+      "type": "object",
+      "title": "参数",
+      "properties": {
+        "session_id": {
+          "title": "会话 ID",
+          "type": "string",
+          "description": "可选：指定多小程序并发调试下的目标会话 ID；省略时使用当前 Agent 绑定的默认会话"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "export",
+            "clear"
+          ],
+          "default": "list",
+          "description": "list 查看轨迹 | export 导出 JSON 文件 | clear 清空"
+        },
+        "limit": {
+          "type": "integer",
+          "default": 50,
+          "description": "返回的最大步数"
+        }
+      }
+    }
+  }
+]

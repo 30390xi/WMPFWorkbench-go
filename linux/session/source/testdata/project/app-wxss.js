@@ -1,0 +1,1 @@
+setCssToHead(["page{}"],undefined,{path:"pages/index/index.wxss"});

@@ -1,0 +1,39 @@
+# wmpf.service - systemd user unit for the standalone mini-program runtime.
+#
+# Install (user unit; no root):
+#   mkdir -p ~/.config/systemd/user
+#   cp session/systemd/wmpf.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now wmpf.service
+#   journalctl --user -u wmpf.service -f
+#
+# Every file lives under the profile directory %h/.wmpf-lab (see host/wmpf-host);
+# the account is the one wmpf-login or the login tool saved in %h/.wmpf-lab/auth.
+# "mcp" serves MCP over streamable HTTP on 127.0.0.1:18781; for the JSON-lines
+# event stream instead, copy this unit as wmpf-session.service with
+# ExecStart=... run session. Another profile or port:
+#   systemctl --user set-environment WMPF_PROFILE=/path WMPF_LISTEN=127.0.0.1:19431
+# or add Environment= lines here. The runtime runs on an Xvfb the wrapper starts.
+
+[Unit]
+Description=Standalone WeChat mini-program runtime and MCP server (wmpf-lab)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.wmpf-lab
+Environment=WMPF_PROFILE=%h/.wmpf-lab
+Environment=WMPF_HOST=%h/.wmpf-lab/bin/wmpfhost
+Environment=WMPF_BIN_DIR=%h/.wmpf-lab/bin
+Environment=WMPF_LISTEN=127.0.0.1:18781
+ExecStart=%h/.wmpf-lab/bin/wmpf-host run mcp
+# SIGTERM makes wmpf-mcp stop its runtime; everything left in the unit's cgroup
+# (Xvfb included) is ended afterwards.
+KillSignal=SIGTERM
+TimeoutStopSec=40
+KillMode=control-group
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

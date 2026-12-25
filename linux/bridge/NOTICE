@@ -1,0 +1,28 @@
+wmpf-lab/bridge
+=============
+
+The Go files in this directory tree are derived from
+https://github.com/yiyihuohuo/WMPFWorkbench-go (Apache License, Version 2.0),
+namely native/internal/bridge and native/internal/cdp. The upstream licence is
+reproduced in LICENSE.
+
+Modified works:
+- codec.go, codec_test.go, testdata/node-frames.json (from native/internal/bridge):
+  reformatted only.
+- server.go, server_test.go (from native/internal/bridge): moved out of the
+  Windows workbench into a standalone module. Start now takes an Options value
+  (listen addresses, Insecure to disable the Origin/loopback checks, and a
+  configurable RouteTimeout, default unchanged at 120 s). The websocket upgrader
+  is per server instead of a package global. bridge.ready additionally logs
+  origin_check. Final bridge.stats is emitted exactly once per Close. A command
+  that arrives while no runtime is registered waits up to 200 ms for one before
+  failing with "CDP runtime not connected", closing the race with a runtime
+  whose WebSocket handshake has just completed. No Windows-specific code was
+  present; the only host-coupled piece is the "WMPF owned runtime" label in the
+  discovery documents, unchanged.
+- cdp/client.go, contexts.go, events.go and their tests (from
+  native/internal/cdp): reformatted only. The websocket dialer keeps Proxy nil
+  so the bridge connection never goes through an HTTP proxy.
+- port_test.go and cmd/wmpf-bridge/main.go are new for this port.
+
+Copyright of the modifications: the wmpf-lab contributors.
