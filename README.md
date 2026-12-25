@@ -5,7 +5,7 @@
 **脱离微信独立运行、支持 MCP 的小程序工作台**
 
 <p>
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square" alt="platform">
+  <img src="https://img.shields.io/badge/platform-Windows%20%2F%20Linux%20x64-0078D4?style=flat-square" alt="platform">
   <img src="https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go" alt="go">
   <img src="https://img.shields.io/badge/MCP-57%20tools-7C3AED?style=flat-square" alt="mcp">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="license">
@@ -13,7 +13,7 @@
 
   **扫码登录 · 小程序搜索 · 独立启动 · 运行时调试 · 代码还原 · 包导出 · Agent 接入**      
 
-> 非官方个人学习与研究作品，与腾讯、微信、应用宝无任何关联。
+> 非官方个人学习与研究作品，与腾讯、微信无任何关联。
 
 > [!IMPORTANT]
 > 本仓库及其他关联仓库的全部内容**仅供学习与研究使用**。若腾讯官方通过邮件或其他正式渠道联系，要求删除仓库或相关发行物，作者将主动、立即删除，不另行通知。使用本项目即表示你已充分了解相关风险，并对自己的行为完全负责。
@@ -38,42 +38,6 @@
 
 ---
 
-## 提示
-
-<div align="center">
-
-> ### 搜索与导出依赖应用宝；启动支持「已收录直启」和「未收录二跳」
->
-> **搜索**和 `export_mini_program` 走应用宝在线接口，因此要求目标小程序在应用宝渠道可查。
->
-> `launch` 对已收录 AppID 直接申请 `f27` 启动信封并独立启动；对未收录 AppID，会自动使用
-> `bridge_appid` 指定的已收录小程序作为跳板，通过二跳流程打开目标并进入可调试 runtime。
->
-> 二跳要求跳板小程序在当前环境和版本中可用；可用配置 `bridge_appid` 覆盖默认跳板。
-> 二跳成功后，跳板小程序会被真实关闭，避免 DevTools fallback 连回跳板。
->
-> `f27` 启动信封由应用宝服务端签发，本项目不构造或破解信封。
-
-</div>
-
-<details>
-<summary><b>技术细节：直启与二跳</b></summary>
-
-`launch` 在拉起宿主之前，会先调用应用宝的 `/pc_yyb_client/pcyyb_get_app_detail` 校验 appid：
-
-- 服务端返回 `data.apps` 中存在目标 appid → 调用 `/v3/pcyyb_encrypt_wx_mini_program_launch_param`
-  申请 `f27` 信封（`iv/data/timestamp/authtag`），本地直接启动；
-- 未收录时 → 使用 `bridge_appid` 启动已收录跳板，等待跳板 ready 后通过 JS bridge
-  `navigateToMiniProgram` 打开目标，目标 active 后关闭跳板。
-
-本地只做签名请求、protobuf 封装和流程编排，不构造或破解 `f27` 信封内容。
-
-相关代码：`native/internal/launch/inputs.go`、`native/internal/core/service.go`。
-
-</details>
-
----
-
 ## 微信搜索（可选组件）
 
 「微信」搜索来源依赖一个独立分发的外部程序，工作台**不内置、不自动下载**：
@@ -90,6 +54,9 @@
 ---
 
 ## 界面预览
+
+<details>
+<summary><b>点击展开界面截图（13 张）</b></summary>
 
 <div align="center">
 
@@ -108,7 +75,7 @@
 <br><br>
 
 ### 搜索与打开
-应用宝在线搜索；已收录 AppID 直启，未收录 AppID 走二跳
+在线搜索小程序并选中结果独立打开
 
 <img src="docs/images/wx_02.png" alt="搜索与打开" width="860">
 
@@ -122,7 +89,7 @@
 <br><br>
 
 ### 启动后的会话与目标小程序
-左侧为工作台会话状态，右侧为二跳打开的目标小程序；两者并排展示，不重叠
+左侧为工作台会话状态，右侧为运行中的目标小程序；两者并排展示，不重叠
 
 <img src="docs/images/wx_04.png" alt="启动后的会话" width="860">
 
@@ -184,6 +151,8 @@
 
 </div>
 
+</details>
+
 ---
 
 ## 快速开始
@@ -192,18 +161,18 @@
 
 | 依赖 | 说明 |
 |:---|:---|
-| Windows 10/11 x64 | 仅支持 Windows |
-| **WMPF 运行时 5.10.7300.414** | **必需但不在本仓库分发**；可从专用仓库 [WMPF-Runtime-5.10.7300.414](https://github.com/yiyihuohuo/WMPF-Runtime-5.10.7300.414) 下载，详见下方 |
+| Windows 10/11 x64 / Linux x64 | 桌面端与 Linux 版分别提供，见下方 |
+| **WMPF 运行时 5.10.7300.414** | **必需但不在本仓库分发**；Windows 与 Linux 运行库均可从专用仓库 [WMPF-Runtime](https://github.com/yiyihuohuo/WMPF-Runtime) 下载，详见下方 |
 | Go 1.23+ | 构建登录服务与 MCP/GUI |
-| Visual Studio 2022 x64 C++ 工具链 | 构建 C++ 宿主与观测 worker（vswhere 自动查找） |
-| WebView2 Runtime | GUI 使用，系统通常已自带 |
+| Visual Studio 2022 x64 C++ 工具链 | 构建 Windows C++ 宿主与观测 worker（vswhere 自动查找） |
+| WebView2 Runtime | Windows GUI 使用，系统通常已自带 |
 | `wxapkg-dump.exe` | Release 包已内置；从源码构建需自行提供或配置 `dump_exe` |
 | Chrome / Edge | GUI 打开 DevTools 时需要；系统默认浏览器用于最终展示页面 |
 
 ### 2. 运行时依赖（重要）
 
 <details open>
-<summary>本项目依赖一整套 WMPF 运行时（约 386 MB），<b>不随主仓库或 Release 分发</b>；已单独发布到 https://github.com/yiyihuohuo/WMPF-Runtime-5.10.7300.414 。</summary>
+<summary>本项目依赖一整套 WMPF 运行时（Windows 约 386 MB / Linux 约 345 MB），<b>不随主仓库或 Release 分发</b>；已单独发布到 https://github.com/yiyihuohuo/WMPF-Runtime 。</summary>
 
 **先澄清一个容易困惑的点：目录里有 `WeChatAppEx.exe`、`flue.dll`、`wxgame_client.dll` 等微信名字的文件，为什么还说"从应用宝 PC 获取"？**
 
@@ -222,9 +191,9 @@ WMPF 是微信团队开发的"小程序容器"引擎，以微信命名，但作�
 
 获取步骤：
 
-1. 打开运行库专用仓库：https://github.com/yiyihuohuo/WMPF-Runtime-5.10.7300.414 ；
-2. 下载仓库内容（约 386 MB，含 `host\` 与 `runtime\`）；`flue.dll` 使用 Git LFS 存储；
-3. 将该目录整体放到工作台根目录的 `runtime\5.10.7300.414\`。
+1. 打开运行库专用仓库：https://github.com/yiyihuohuo/WMPF-Runtime ；
+2. 下载仓库根目录的 `host\` 与 `runtime\`（约 386 MB）；`flue.dll` 使用 Git LFS 存储，需先安装 `git lfs` 再克隆或用 `git lfs pull` 拉取大文件；
+3. 将这两目录整体放到工作台根目录的 `runtime\5.10.7300.414\`，保持 `host/` 与 `runtime/` 结构不变。
 
 也可以从应用宝 PC 安装目录中复制同版本目录，但专用仓库更便于复现和校验。
 
@@ -232,7 +201,51 @@ WMPF 是微信团队开发的"小程序容器"引擎，以微信命名，但作�
 
 </details>
 
-### 3. 构建
+### 3. Linux 运行库安装（Linux x64，可选）
+
+Linux 版主程序（`linux/session`，发布包 `wmpf-gui-*-linux-x64.zip`）配套的运行时与 Windows 版同版本，但文件不同、不可混用，统一放在 [WMPF-Runtime](https://github.com/yiyihuohuo/WMPF-Runtime) 的 `linux/` 子目录（`linux/host/` 与 `linux/runtime/`，约 345 MB，全部通过 Git LFS 存储）。
+
+安装步骤：
+
+1. 安装 Git LFS 并克隆运行库仓库：
+
+   ```sh
+   git lfs install
+   git clone https://github.com/yiyihuohuo/WMPF-Runtime.git
+   cd WMPF-Runtime
+   git lfs pull
+   ```
+
+2. 将 `linux/host/` 与 `linux/runtime/` 整体复制到运行库根目录（默认 `/opt/wechat/RadiumWMPF`，即 `RadiumWMPF/` 下保持 `host/` 与 `runtime/` 结构）：
+
+   ```sh
+   sudo mkdir -p /opt/wechat/RadiumWMPF
+   sudo cp -a linux/host linux/runtime /opt/wechat/RadiumWMPF/
+   ```
+
+3. 赋予可执行文件权限：
+
+   ```sh
+   sudo chmod +x /opt/wechat/RadiumWMPF/runtime/WeChatAppEx \
+                /opt/wechat/RadiumWMPF/runtime/WeChatAppEx_sandbox \
+                /opt/wechat/RadiumWMPF/runtime/crashpad_handler
+   ```
+
+4. 在仓库根目录校验文件完整性（`SHA256SUMS.txt` 同时覆盖 Windows 与 Linux 全部文件）：
+
+   ```sh
+   sha256sum -c SHA256SUMS.txt
+   ```
+
+5. 启动 Linux 主程序时默认读取 `/opt/wechat/RadiumWMPF`；若安装在其他位置，用 `-runtime` 指定该目录（程序会自动追加 `/runtime`）：
+
+   ```sh
+   ./wmpf-mcp -gui -runtime /opt/wechat/RadiumWMPF
+   ```
+
+未安装 Linux 运行时也能使用账号登录、目录检索、导出与离线解密；独立启动与调试需要该运行时。主程序自带 `wmpfhost`、`libwmpf_debug.so`、`libwmpf_jump.so`、`wx-dump`、`wxapkg-offline` 等 helper，首次启动会部署到 `<profile>/bin/versions/<version>/`，无需从运行库仓库单独获取。
+
+### 4. 构建
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
@@ -240,20 +253,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 
 脚本会先编译 C++ 宿主、Frida worker、wxapkg 工具并拷入 `native/internal/bundle/bin/`（`go:embed` 输入），再产出一个自包含的 **`wmpf-gui.exe`**：它同时提供桌面 GUI 与 MCP 服务（`-mcp stdio|http`）。`bundle/bin` 下的 exe 不入库，由构建脚本生成。
 
-### 4. 使用
+### 5. 使用
 
 1. 运行构建出的 `wmpf-gui.exe`，在「运行概览」确认登录服务、MCP 服务均正常。
 2. 在「扫码与账号」生成二维码，用微信扫码并在手机确认；账号保存到本机，每 5 分钟自动检查并按需更新票据。
 3. 在「MCP 工具」查看工具列表、参数与启用条件；可搜索、分组、逐项或批量开关。禁用会同时约束发现与调用。
-4. 在「搜索与打开」**搜索应用宝收录的小程序**并选中结果独立打开；概览显示启动 / 登录 / 调试状态。可勾选「后台隐藏小程序窗口」，隐藏后仍可通过 CDP 调试。一次支持一个会话，默认最长 30 分钟。
+4. 在「搜索与打开」搜索小程序并选中结果独立打开；概览显示启动 / 登录 / 调试状态。可勾选「后台隐藏小程序窗口」，隐藏后仍可通过 CDP 调试。一次支持一个会话，默认最长 30 分钟。
 5. 同一页面的「导出小程序包」区域可**导出任意小程序的完整 wxapkg**（输入 appid 或选中搜索结果，设置导出目录，可选版本类型 / 解包 / 美化）。导出为后台任务，界面显示真实的分包/文件进度；无需先成功启动该小程序。
 6. 在概览复制 HTTP 或 stdio 配置给 Agent。推荐 HTTP，与 GUI 共用运行会话；stdio 会创建独立进程，共享账号与开关但会话独立。
 
 > 端口：调试桥 `9421` / `62000`，MCP `18767`，登录服务 `18766`。端口占用时先停止服务并在概览更换后重启；启动日志会写明被占用的具体端口与占用情况。
 >
 > **MCP 监听地址**：在「运行概览 → 服务与端口」可选择 `127.0.0.1`（仅本机，默认）或 `0.0.0.0`（允许局域网访问）。保存后 MCP 服务会自动重启并立即按新地址监听。`0.0.0.0` 会把服务暴露到局域网，请确保 `mcp_token` 有效且仅在可信网络中使用；复制的 HTTP 配置仍以 `127.0.0.1` 为目标，跨设备访问时需手动改为运行机器的局域网 IP。
-
-> **二跳跳板配置**：配置文件中的 `bridge_appid` 用于未收录小程序的二跳启动。默认值仅用于开箱即用；如果默认跳板在当前网络/版本中不可用，请改为一个已收录且可正常启动的 AppID。
 
 ---
 
@@ -308,19 +319,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 
 完整参数说明见 [MCP 工具说明](docs/MCP工具说明.md)。源码有两条路：`decrypt_wxapkg` 离线还原本机已有的 `wxapkg`；或经 `cdp_events` 取 `scriptId` 后用 `cdp_scripts` 分页读取运行时明文。`Page.getFrameTree` 因当前引擎已确认的崩溃问题明确禁用。
 
-**任意小程序包导出**：`export_mini_program` 通过本地授权会话从应用宝远程下载完整 `wxapkg`（按 `appid` 或 `username`，可选正式/体验/开发/预览版，可连带解包还原工程）。任务是**异步**的：提交立即返回 `task_id`，用 `export_status` 轮询进度与结果；进度为真实数据（来自 sidecar 事件流的分包/文件计数，而非估算）。该能力依赖 `wx-dump` sidecar（见 [REFERENCES.md](docs/REFERENCES.md)），并与"能否独立启动"无关——未在应用宝上架或启动失败的小程序，只要远端有包仍可导出。
+**任意小程序包导出**：`export_mini_program` 通过本地授权会话远程下载完整 `wxapkg`（按 `appid` 或 `username`，可选正式/体验/开发/预览版，可连带解包还原工程）。任务是**异步**的：提交立即返回 `task_id`，用 `export_status` 轮询进度与结果；进度为真实数据（来自 sidecar 事件流的分包/文件计数，而非估算）。该能力依赖 `wx-dump` sidecar（见 [REFERENCES.md](docs/REFERENCES.md)），并与"能否独立启动"无关——即使启动失败，只要远端有包仍可导出。
 
 ---
 
 ## 已知限制
 
-- 在线搜索与包导出依赖应用宝服务；未收录小程序无法通过在线搜索发现，但可通过 `launch(unlisted appid)` 二跳启动，前提是配置了可用的 `bridge_appid`。
-- `f27` 启动信封由应用宝服务端签发，本项目不含也无法生成服务端密钥；直启流程仍需应用宝服务端签发。
-- WMPF Runtime 版本与文件 SHA 精确绑定，其他版本不能替代；请从专用运行库仓库获取匹配版本。
+- WMPF Runtime 版本与文件 SHA 精确绑定，其他版本不能替代；请从专用运行库仓库获取匹配版本，Windows 与 Linux 运行库不可混用。
 - 部分小程序的 worker、插件与媒体能力以实际兼容情况为准；还原产物是运行时结果，不等同官方工程。
 - 系统级对话框（文件选择/保存）、输入法候选、以及依赖真实光标坐标的控件不在自动化范围内；`input_mode="os"` 默认关闭。
 - 页面切换瞬间的窗口截图可能包含过渡帧；用 `geometry.stable` 或 `require_stable=true` 判定，避免按旧坐标点击。
-- 当前仅支持 Windows x64，依赖 WebView2、WMPF Runtime 与 `wx-dump` sidecar。
+- 支持 Windows x64 与 Linux x64；Windows 端依赖 WebView2，两端独立启动与调试均需对应平台的 WMPF Runtime 与 `wx-dump` sidecar。
 
 ---
 
@@ -329,7 +338,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\build-release.ps1
 ```text
 WMPFWorkbench-go/
   native/cmd/workbench-gui      单 exe：桌面 GUI + 内嵌 MCP 服务（stdio / HTTP）
-  native/internal/launch        启动输入（f27 信封、登录票据）准备
+  native/internal/launch        启动输入（登录票据与启动参数）准备
   native/internal/hostruntime   自产会话生命周期管理
   native/internal/bundle        内嵌 helper（go:embed，不入库）
   native/worker                 C++ Frida 观测 worker 源码
