@@ -172,7 +172,7 @@
 ### 2. 运行时依赖（重要）
 
 <details open>
-<summary>本项目依赖一整套 WMPF 运行时（Windows 约 386 MB / Linux 约 345 MB），<b>不随主仓库或 Release 分发</b>；已单独发布到 https://github.com/yiyihuohuo/WMPF-Runtime 。</summary>
+<summary>本项目依赖一整套 WMPF 运行时（Windows 约 386 MB / Linux 约 345 MB），<b>不随主程序仓库或主程序 Release 分发</b>；已单独发布到 https://github.com/yiyihuohuo/WMPF-Runtime 的发行版包中。</summary>
 
 **先澄清一个容易困惑的点：目录里有 `WeChatAppEx.exe`、`flue.dll`、`wxgame_client.dll` 等微信名字的文件，为什么还说"从应用宝 PC 获取"？**
 
@@ -189,13 +189,14 @@ WMPF 是微信团队开发的"小程序容器"引擎，以微信命名，但作�
 
 **为什么必须是整目录，不是只拷几个 DLL**：`flue.dll`（201 MB）是 Chromium 级浏览器引擎，它启动时会拉起同目录的 `WeChatAppEx.exe`，并依赖图形栈（`libEGL`/`libGLESv2`/`vk_swiftshader`/`dxcompiler`）、资源包（`wmpf_resources.pak` 26 MB、各 `.pak`、`icudtl.dat`）。缺任何一项，renderer 起不来或 CDP 连不上。`validate.go` 只校验 5 个关键文件是**版本指纹**，但运行需要的是完整环境。
 
-获取步骤：
+获取步骤（无需 Git LFS）：
 
-1. 打开运行库专用仓库：https://github.com/yiyihuohuo/WMPF-Runtime ；
-2. 下载仓库根目录的 `host\` 与 `runtime\`（约 386 MB）；`flue.dll` 使用 Git LFS 存储，需先安装 `git lfs` 再克隆或用 `git lfs pull` 拉取大文件；
-3. 将这两目录整体放到工作台根目录的 `runtime\5.10.7300.414\`，保持 `host/` 与 `runtime/` 结构不变。
+1. 打开运行库专用仓库的发行版：https://github.com/yiyihuohuo/WMPF-Runtime/releases/tag/runtime-5.10.7300.414-full ；
+2. 下载 Windows 发行版包 `WMPF-Runtime-5.10.7300.414-full.zip`（约 189 MB，解压后约 386 MB，含 `host\`、`runtime\` 及 `SHA256SUMS.txt`；完整包含 `flue.dll` 等大文件）；
+3. 解压后在目录内执行 `sha256sum -c SHA256SUMS.txt` 校验；
+4. 将 `host\` 与 `runtime\` 整体放到工作台根目录的 `runtime\5.10.7300.414\`，保持 `host/` 与 `runtime/` 结构不变。
 
-也可以从应用宝 PC 安装目录中复制同版本目录，但专用仓库更便于复现和校验。
+也可以从应用宝 PC 安装目录中复制同版本目录，但发行版包更便于复现和校验。
 
 没有该运行时，登录 / 搜索 / 源码还原可用，但 **独立启动与调试无法工作**。仓库 `.gitignore` 已排除 `runtime/`、`data/`、`dist/`、`build/`，这些运行态文件不会被提交。
 
@@ -203,24 +204,21 @@ WMPF 是微信团队开发的"小程序容器"引擎，以微信命名，但作�
 
 ### 3. Linux 运行库安装（Linux x64，可选）
 
-Linux 版主程序（`linux/session`，发布包 `wmpf-gui-*-linux-x64.zip`）配套的运行时与 Windows 版同版本，但文件不同、不可混用，统一放在 [WMPF-Runtime](https://github.com/yiyihuohuo/WMPF-Runtime) 的 `linux/` 子目录（`linux/host/` 与 `linux/runtime/`，约 345 MB；与 Windows 版一样，仅超过 100 MB 的 `linux/runtime/WeChatAppEx` 使用 Git LFS，其余均为普通 Git 文件）。
+Linux 版主程序（`linux/session`，发布包 `wmpf-gui-*-linux-x64.zip`）配套的运行时与 Windows 版同版本，但文件不同、不可混用，与 Windows 版一样通过 [WMPF-Runtime 发行版包](https://github.com/yiyihuohuo/WMPF-Runtime/releases/tag/runtime-5.10.7300.414-full) 分发：下载 `WMPF-Runtime-5.10.7300.414-linux-x64.zip`（约 152 MB，解压后约 345 MB，含 `host/`、`runtime/` 及 `SHA256SUMS.txt`，完整包含超过 100 MB 的 `WeChatAppEx`），无需 Git LFS。
 
 安装步骤：
 
-1. 安装 Git LFS 并克隆运行库仓库：
+1. 下载并解压 Linux 发行版包，在解压目录校验完整性：
 
    ```sh
-   git lfs install
-   git clone https://github.com/yiyihuohuo/WMPF-Runtime.git
-   cd WMPF-Runtime
-   git lfs pull
+   sha256sum -c SHA256SUMS.txt
    ```
 
-2. 将 `linux/host/` 与 `linux/runtime/` 整体复制到运行库根目录（默认 `/opt/wechat/RadiumWMPF`，即 `RadiumWMPF/` 下保持 `host/` 与 `runtime/` 结构）：
+2. 将 `host/` 与 `runtime/` 整体复制到运行库根目录（默认 `/opt/wechat/RadiumWMPF`，即 `RadiumWMPF/` 下保持 `host/` 与 `runtime/` 结构）：
 
    ```sh
    sudo mkdir -p /opt/wechat/RadiumWMPF
-   sudo cp -a linux/host linux/runtime /opt/wechat/RadiumWMPF/
+   sudo cp -a host runtime /opt/wechat/RadiumWMPF/
    ```
 
 3. 赋予可执行文件权限：
@@ -231,13 +229,7 @@ Linux 版主程序（`linux/session`，发布包 `wmpf-gui-*-linux-x64.zip`）�
                 /opt/wechat/RadiumWMPF/runtime/crashpad_handler
    ```
 
-4. 在仓库根目录校验文件完整性（`SHA256SUMS.txt` 同时覆盖 Windows 与 Linux 全部文件）：
-
-   ```sh
-   sha256sum -c SHA256SUMS.txt
-   ```
-
-5. 启动 Linux 主程序时默认读取 `/opt/wechat/RadiumWMPF`；若安装在其他位置，用 `-runtime` 指定该目录（程序会自动追加 `/runtime`）：
+4. 启动 Linux 主程序时默认读取 `/opt/wechat/RadiumWMPF`；若安装在其他位置，用 `-runtime` 指定该目录（程序会自动追加 `/runtime`）：
 
    ```sh
    ./wmpf-mcp -gui -runtime /opt/wechat/RadiumWMPF
